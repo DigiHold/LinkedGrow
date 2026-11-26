@@ -4,6 +4,7 @@ import { decryptApiKey } from "@/lib/encryption";
 import { getAISettingsUser } from "@/lib/team-utils";
 import { canAccessFeature, type PlanId } from "@/lib/plans";
 import { checkAIRateLimit } from "@/lib/rate-limit";
+import { buildLanguageInstruction } from "@/lib/content-languages";
 import { fetchAIWithRetry, anthropicEffort, extractAnthropicText, stripReasoningTags , kimiReasoningEffort} from "@/lib/ai-fetch";
 
 export const maxDuration = 120;
@@ -94,7 +95,7 @@ interface ContentInput {
   };
 }
 
-function buildPrompt(input: ContentInput): string {
+function buildPrompt(input: ContentInput, contentLanguage?: string): string {
   // Truncate content to avoid exceeding AI model context limits and timeouts
   const maxContentLength = 15000;
   const truncatedContent = input.content.length > maxContentLength
@@ -170,7 +171,7 @@ Requirements:
 - If the content has a personal element, write hooks in first person
 
 Return ONLY a JSON array of 5 strings (each string has 2 lines separated by \\n):
-["Line1\\nLine2", "Line1\\nLine2", "Line1\\nLine2", "Line1\\nLine2", "Line1\\nLine2"]`;
+["Line1\\nLine2", "Line1\\nLine2", "Line1\\nLine2", "Line1\\nLine2", "Line1\\nLine2"]${buildLanguageInstruction(contentLanguage)}`;
 }
 
 async function generateHooks(
@@ -462,7 +463,10 @@ export async function POST(request: NextRequest) {
                          provider === "kimi" ? "kimi-k2.6" : "gpt-5.6-terra";
     const model = providerModelMap[provider] || defaultModel;
 
-    const prompt = buildPrompt(body);
+    // content/generate opens every post with the chosen hook word for word and
+    // writes the rest in this language, so a hook left in the source's language
+    // gives an English first line on a Spanish post.
+    const prompt = buildPrompt(body, aiSettingsUser.contentLanguage || undefined);
     const hooks = await generateHooks(prompt, apiKey, provider, model);
 
     return NextResponse.json({ hooks });
