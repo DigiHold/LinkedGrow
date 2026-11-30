@@ -160,6 +160,7 @@ function SettingsContent() {
     hasAgentSubscription({
       stripeSubscriptionId: session?.user?.stripeSubscriptionId,
       isAdmin: session?.user?.isAdmin,
+      dealExpiresAt: session?.user?.dealExpiresAt,
     }) || !!session?.user?.isLifetimeDeal;
   const searchParams = useSearchParams();
   const [mounted, setMounted] = useState(false);

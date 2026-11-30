@@ -39,6 +39,9 @@ export const users = sqliteTable("users", {
   // Last time the abandoned-checkout email went out, so retries never spam.
   abandonEmailedAt: integer("abandon_emailed_at"),
   ltdSource: text("ltd_source", { enum: ["stripe", "dealify", "dealmirror", "dealfuel"] }),
+  /** A year bought up front through a marketplace code. No card, no Stripe row: the date is the contract. */
+  dealSource: text("deal_source", { enum: ["appsumo"] }),
+  dealExpiresAt: integer("deal_expires_at", { mode: "timestamp" }),
   stripeCustomerId: text("stripe_customer_id"),
   stripeSubscriptionId: text("stripe_subscription_id"),
   billingInterval: text("billing_interval", { enum: ["month", "year"] }),
@@ -815,11 +818,13 @@ export type NewDocsFeedback = typeof docsFeedback.$inferInsert;
 export const redemptionCodes = sqliteTable("redemption_codes", {
   code: text("code").primaryKey(),
   batch: text("batch").notNull(),
-  source: text("source", { enum: ["dealify", "dealmirror", "dealfuel"] }).notNull(),
+  source: text("source", { enum: ["dealify", "dealmirror", "dealfuel", "appsumo"] }).notNull(),
   plan: text("plan", { enum: ["business"] }).notNull().default("business"),
   status: text("status", { enum: ["unused", "redeemed", "revoked"] }).notNull().default("unused"),
   redeemedBy: text("redeemed_by").references(() => users.id, { onDelete: "set null" }),
   redeemedAt: integer("redeemed_at", { mode: "timestamp" }),
+  /** Set when an annual code is redeemed: one year later. Null on the lifetime codes of v1. */
+  expiresAt: integer("expires_at", { mode: "timestamp" }),
   revokedAt: integer("revoked_at", { mode: "timestamp" }),
   createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
 });

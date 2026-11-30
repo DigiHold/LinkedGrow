@@ -5,6 +5,7 @@ import {
   canAccessFeatureFor,
   agentQuotaForEdition,
   hasAgentSubscriptionFor,
+  isDealActive,
   effectiveAgentQuotaFor,
   isWithinLimitFor,
   isUnlimitedQuota,
@@ -35,4 +36,24 @@ test("cloud: today's answers are unchanged", () => {
   assert.equal(isWithinLimitFor(c, "free", "postsPerMonth", 5), false);
   assert.equal(isWithinLimitFor(c, "pro", "postsPerMonth", 5), true);
   assert.equal(isUnlimitedQuota(3), false);
+});
+
+test("cloud: a prepaid deal opens the agents until the day it ends", () => {
+  const c = "cloud" as const;
+  const now = Date.UTC(2026, 11, 1);
+  const nextYear = new Date(Date.UTC(2027, 10, 30));
+  const lastYear = new Date(Date.UTC(2025, 10, 30));
+  assert.equal(isDealActive(nextYear, now), true);
+  assert.equal(isDealActive(nextYear.getTime(), now), true);
+  assert.equal(isDealActive(lastYear, now), false);
+  assert.equal(isDealActive(null, now), false);
+  assert.equal(isDealActive(undefined, now), false);
+  assert.equal(
+    hasAgentSubscriptionFor(c, { stripeSubscriptionId: null, isAdmin: false, dealExpiresAt: nextYear }, now),
+    true
+  );
+  assert.equal(
+    hasAgentSubscriptionFor(c, { stripeSubscriptionId: null, isAdmin: false, dealExpiresAt: lastYear }, now),
+    false
+  );
 });

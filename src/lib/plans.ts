@@ -239,20 +239,41 @@ export function agentQuotaFor(plan: PlanId): number {
  * (their permanent 50% coupon applies there). The posting features stay open
  * to them exactly as before; this gate guards the agent surface only.
  * Admins bypass: they run the house accounts.
+ *
+ * A prepaid deal counts as a subscription until the day it ends: the year was
+ * paid for up front through a marketplace code, so there is no card and no
+ * Stripe row behind it, and users.deal_expires_at is the whole contract.
  */
 export function hasAgentSubscriptionFor(
   edition: Edition,
-  user: { stripeSubscriptionId?: string | null; isAdmin?: boolean | null }
+  user: {
+    stripeSubscriptionId?: string | null;
+    isAdmin?: boolean | null;
+    dealExpiresAt?: Date | number | null;
+  },
+  now = Date.now()
 ): boolean {
   if (edition === "self-hosted") return true;
   if (user.isAdmin) return true;
+  if (isDealActive(user.dealExpiresAt, now)) return true;
   return typeof user.stripeSubscriptionId === "string" && user.stripeSubscriptionId.length > 0;
 }
 export function hasAgentSubscription(user: {
   stripeSubscriptionId?: string | null;
   isAdmin?: boolean | null;
+  dealExpiresAt?: Date | number | null;
 }): boolean {
   return hasAgentSubscriptionFor(EDITION, user);
+}
+
+/** Whether a prepaid deal is still running. The session carries the date in milliseconds, the row as a Date. */
+export function isDealActive(
+  dealExpiresAt: Date | number | null | undefined,
+  now = Date.now()
+): boolean {
+  if (dealExpiresAt === null || dealExpiresAt === undefined) return false;
+  const endsAt = dealExpiresAt instanceof Date ? dealExpiresAt.getTime() : dealExpiresAt;
+  return Number.isFinite(endsAt) && endsAt > now;
 }
 
 /** How many agents may run in total: the plan, plus whatever was bought on top. */

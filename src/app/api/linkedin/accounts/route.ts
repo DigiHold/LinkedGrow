@@ -73,7 +73,7 @@ export async function GET() {
     // Same condition as the POST below, one exception included (lifetime).
     const owner = data.owner ?? data.user;
     const subscribed =
-      hasAgentSubscription({ stripeSubscriptionId: owner.stripeSubscriptionId, isAdmin: data.user.isAdmin }) ||
+      hasAgentSubscription({ stripeSubscriptionId: owner.stripeSubscriptionId, isAdmin: data.user.isAdmin, dealExpiresAt: owner.dealExpiresAt }) ||
       !!owner.isLifetimeDeal;
 
     return NextResponse.json({
@@ -151,7 +151,7 @@ export async function POST(request: NextRequest) {
      */
     const owner = data.owner ?? data.user;
     const mayConnect =
-      hasAgentSubscription({ stripeSubscriptionId: owner.stripeSubscriptionId, isAdmin: data.user.isAdmin }) ||
+      hasAgentSubscription({ stripeSubscriptionId: owner.stripeSubscriptionId, isAdmin: data.user.isAdmin, dealExpiresAt: owner.dealExpiresAt }) ||
       !!owner.isLifetimeDeal;
     if (!mayConnect) {
       return NextResponse.json(

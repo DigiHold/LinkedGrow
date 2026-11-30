@@ -36,6 +36,7 @@ export async function resolveWorkspace(userId: string) {
       stripeSubscriptionId:
         data.owner?.stripeSubscriptionId ?? data.user.stripeSubscriptionId,
       isAdmin: data.user.isAdmin,
+      dealExpiresAt: (data.owner ?? data.user).dealExpiresAt,
     }),
   };
 }
