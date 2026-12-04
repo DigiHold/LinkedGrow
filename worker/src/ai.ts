@@ -131,6 +131,19 @@ async function accountSpentSince(
 }
 
 /**
+ * The monthly AI pool of one LinkedIn account.
+ *
+ * A subscriber pays for every agent it adds, so each agent on the account
+ * brings one cap. A workspace paying by credit pays one credit per account
+ * month and nothing per agent, so however many agents it puts on the account
+ * they share a single cap; otherwise one credit would expose two or three caps
+ * of AI on Nicolas's key (2026-12-04).
+ */
+export function monthlyPool(capUsd: number, agentsOnAccount: number, paysByCredit: boolean): number {
+  return paysByCredit ? capUsd : capUsd * Math.max(1, agentsOnAccount);
+}
+
+/**
  * Both windows, because they do different jobs: the daily figure bounds a
  * runaway to one day, the monthly one protects the margin.
  */
@@ -144,7 +157,7 @@ export async function assertBudget(ctx: AgentContext, purpose = ""): Promise<voi
     instance(),
   ]);
 
-  const pool = inst.accountMonthlyCapUsd * Math.max(1, ctx.agentsOnAccount);
+  const pool = monthlyPool(inst.accountMonthlyCapUsd, ctx.agentsOnAccount, ctx.paysByCredit);
 
   // Answering a person who wrote to you is not the same kind of spend as
   // looking for more people. When the pool runs low, discovery stops first and

@@ -89,6 +89,13 @@ export interface AgentContext {
   accountDailyInviteCap: number;
   /** How many agents send from this account, so the split can be computed. */
   agentsOnAccount: number;
+  /**
+   * The workspace pays its account months with credits (cloud, no subscription,
+   * not an admin). A credit pays for the account and nothing per agent, so its
+   * agents share one monthly AI pool instead of bringing one each. Always false
+   * when self hosted.
+   */
+  paysByCredit: boolean;
   /** Null when the agent has never run, which is the pass the customer watches. */
   lastRunAt: Date | null;
   warmupStartedAt: Date | null;

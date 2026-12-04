@@ -130,6 +130,19 @@ export function renewClause(edition: Edition): string {
     : "AND (u.is_admin = 1 OR (u.stripe_subscription_id IS NOT NULL AND u.stripe_subscription_id != ''))";
 }
 
+/**
+ * 1 when the workspace pays its account months with credits, as a SELECT
+ * column: in the cloud, the exact opposite of renewClause, so a workspace that
+ * is neither an admin nor a subscriber. A credit buys one account month and
+ * nothing per agent, so the agents stacked on that account share one AI pool
+ * (monthlyPool in ai.ts). Always 0 when self hosted, where nobody is billed.
+ */
+export function paysByCreditColumn(edition: Edition): string {
+  return edition === "self-hosted"
+    ? "0"
+    : "CASE WHEN u.is_admin = 1 OR (u.stripe_subscription_id IS NOT NULL AND u.stripe_subscription_id != '') THEN 0 ELSE 1 END";
+}
+
 /** The dashboard paywall on a queued post, kept identical to the app's src/proxy.ts. */
 export function paywallClause(edition: Edition): string {
   if (edition === "self-hosted") return "";
@@ -186,6 +199,7 @@ export async function loadRunnableAgents(): Promise<AgentContext[]> {
       l.status            AS account_status,
       (SELECT COUNT(*) FROM agents s WHERE s.linkedin_account_id = a.linkedin_account_id)
                           AS agents_on_account,
+      ${paysByCreditColumn(EDITION)} AS pays_by_credit,
       -- The competitors this agent was pointed at. The miner needs them by name so it can drop
       -- the rival's own staff, who sit at the top of every reactions list on their own posts.
       (SELECT group_concat(s.label, char(10)) FROM agent_sources s
@@ -320,6 +334,7 @@ export async function loadRunnableAgents(): Promise<AgentContext[]> {
       timezone: String(r.timezone ?? "").trim() || timezoneForCountry(String(r.country ?? "")),
       accountDailyInviteCap: Number(r.account_cap ?? 8),
       agentsOnAccount: Math.max(1, Number(r.agents_on_account ?? 1)),
+      paysByCredit: Number(r.pays_by_credit ?? 0) === 1,
       lastRunAt: r.last_run_at ? new Date(Number(r.last_run_at) * 1000) : null,
       warmupStartedAt: r.warmup_started_at ? new Date(Number(r.warmup_started_at) * 1000) : null,
       matchLevel:
