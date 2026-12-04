@@ -1054,8 +1054,71 @@ export const linkedinAccounts = sqliteTable("linkedin_accounts", {
    */
   signInAttempts: integer("sign_in_attempts").notNull().default(0),
   lastCheckAt: integer("last_check_at", { mode: "timestamp" }),
+  /**
+   * How this account signs in to LinkedIn.
+   *
+   * `password` is the form the product always had: the email and password are
+   * stored encrypted and the worker signs in, and back in, on its own.
+   * `window` means the owner signed in themselves on LinkedIn's own page,
+   * streamed from the worker's Chrome (src/lib/remote-login.ts). There is no
+   * password on the row, so the worker never signs a window account in by
+   * itself: when LinkedIn ends the session, the owner opens the window again.
+   */
+  loginMethod: text("login_method", { enum: ["password", "window"] })
+    .notNull()
+    .default("password"),
   createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
   updatedAt: integer("updated_at", { mode: "timestamp" }).notNull(),
+});
+
+/**
+ * One remote login window: LinkedIn's sign in page, streamed from the worker's
+ * Chrome on the account's dedicated address, driven by its owner from the
+ * dashboard.
+ *
+ * The worker writes the newest frame here and the dashboard polls it. The
+ * frame is a JPEG of LinkedIn's page, the person's own screen, so it is only
+ * ever served to the workspace that owns the account and it is cleared the
+ * moment the window closes.
+ */
+export const remoteLogins = sqliteTable("remote_logins", {
+  id: text("id").primaryKey(),
+  linkedinAccountId: text("linkedin_account_id").notNull(),
+  workspaceId: text("workspace_id").notNull(),
+  status: text("status", { enum: ["waiting", "live", "done", "failed", "expired"] })
+    .notNull()
+    .default("waiting"),
+  message: text("message"),
+  /** The newest JPEG, base64. */
+  frame: text("frame"),
+  frameSeq: integer("frame_seq").notNull().default(0),
+  /** CSS pixels of the page, which is what a click is expressed in. */
+  frameWidth: integer("frame_width"),
+  frameHeight: integer("frame_height"),
+  /** The last dashboard poll, so a window nobody watches is closed. */
+  lastSeenAt: integer("last_seen_at", { mode: "timestamp" }),
+  createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
+  updatedAt: integer("updated_at", { mode: "timestamp" }).notNull(),
+  expiresAt: integer("expires_at", { mode: "timestamp" }).notNull(),
+});
+
+/**
+ * What the owner did in the window, waiting for the worker to replay it.
+ *
+ * Text typed here can be the LinkedIn password, so a row lives only until the
+ * worker's next poll, which applies it and deletes it in the same breath.
+ * Nothing reads this table but the worker, and nothing logs it.
+ */
+export const remoteLoginInputs = sqliteTable("remote_login_inputs", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  loginId: text("login_id").notNull(),
+  kind: text("kind", { enum: ["click", "text", "key", "scroll"] }).notNull(),
+  x: integer("x"),
+  /** The vertical position of a click, or the distance of a scroll. */
+  y: integer("y"),
+  /** The typed text, or the name of the key. */
+  text: text("text"),
+  createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
 });
 
 // Section 5c: an IP belongs to a (workspace, country) pair, never to an agent.
