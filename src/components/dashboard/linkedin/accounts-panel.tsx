@@ -33,7 +33,7 @@ import {
 
 import { PROXY_COUNTRIES, countryName } from "@/lib/proxy-countries";
 import { isCloud } from "@/lib/edition";
-import { EXTRA_AGENT_PRICE, isUnlimitedQuota, UPGRADE_PATH } from "@/lib/plans";
+import { ADDRESS_CREDIT_PACKS, EXTRA_AGENT_PRICE, isUnlimitedQuota, UPGRADE_PATH } from "@/lib/plans";
 import { cn } from "@/lib/utils";
 import { ChallengePrompt } from "./challenge-prompt";
 
@@ -147,6 +147,10 @@ export function useLinkedInAccounts() {
   const [extraAgents, setExtraAgents] = useState(0);
   const [billingInterval, setBillingInterval] = useState<"month" | "year">("month");
   const [error, setError] = useState<string | null>(null);
+  /* A lifetime licence pays for its dedicated address with credits rather
+     than by plan, so the panel offers credits to it instead of a trial. */
+  const [lifetime, setLifetime] = useState(false);
+  const [addressCredits, setAddressCredits] = useState(0);
 
   const load = useCallback(async () => {
     try {
@@ -158,6 +162,8 @@ export function useLinkedInAccounts() {
       const data = await accountsRes.json();
       setAccounts(data.accounts ?? []);
       setSubscribed(data.subscribed !== false);
+      setLifetime(data.lifetime === true);
+      setAddressCredits(Number(data.addressCredits ?? 0));
       if (agentsRes.ok) {
         const agentData = await agentsRes.json();
         setQuota(agentData.quota?.limit ?? 0);
@@ -174,7 +180,17 @@ export function useLinkedInAccounts() {
     load();
   }, [load]);
 
-  return { accounts, subscribed, quota, extraAgents, billingInterval, error, reload: load };
+  return {
+    accounts,
+    subscribed,
+    quota,
+    extraAgents,
+    billingInterval,
+    lifetime,
+    addressCredits,
+    error,
+    reload: load,
+  };
 }
 
 /** The name a person recognises, which is the address until LinkedIn answers. */
@@ -225,8 +241,38 @@ export function LinkedInAccountsPanel({
   onChanged?: () => void;
   emptyHint?: string;
 }) {
-  const { accounts, subscribed, quota, extraAgents, billingInterval, error, reload } =
-    useLinkedInAccounts();
+  const {
+    accounts,
+    subscribed,
+    quota,
+    extraAgents,
+    billingInterval,
+    lifetime,
+    addressCredits,
+    error,
+    reload,
+  } = useLinkedInAccounts();
+  /** Cloud only: a lifetime licence buys months of address, never a plan trial. */
+  const paysByCredit = isCloud() && lifetime;
+  const [buyingMonths, setBuyingMonths] = useState<number | null>(null);
+  const [buyError, setBuyError] = useState<string | null>(null);
+  const buyCredits = async (months: number) => {
+    setBuyingMonths(months);
+    setBuyError(null);
+    try {
+      const res = await fetch("/api/billing/address-credits", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ months }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { url?: string; error?: string };
+      if (!res.ok || !data.url) throw new Error(data.error || "Could not open the payment page");
+      window.location.href = data.url;
+    } catch (e) {
+      setBuyError(e instanceof Error ? e.message : "Could not open the payment page");
+      setBuyingMonths(null);
+    }
+  };
   /* Connecting an account is the moment LinkedGrow starts costing money (a
      dedicated address, a real browser), so on the cloud it is the moment the
      card comes in: the same gate the agent wizard applies. The plan picker
@@ -463,6 +509,7 @@ export function LinkedInAccountsPanel({
 
       <div className="flex flex-wrap items-center gap-3">
         <Button
+          disabled={paysByCredit && subscribed === false}
           onClick={() =>
             atQuota
               ? setUpselling(true)
@@ -477,7 +524,7 @@ export function LinkedInAccountsPanel({
           <Plus className="mr-2 h-4 w-4" />
           Connect an account
         </Button>
-        {subscribed === false && (
+        {subscribed === false && !paysByCredit && (
           <span className="text-[13px] text-slate-500 dark:text-slate-400">
             Starts your 7-day trial: $0 today, then your card is charged unless
             you cancel first.
@@ -489,6 +536,47 @@ export function LinkedInAccountsPanel({
           </span>
         )}
       </div>
+
+      {paysByCredit && (
+        <div className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-white/10 dark:bg-white/[0.03]">
+          <h3 className="text-[15px] font-semibold text-slate-900 dark:text-white">
+            A dedicated address for your LinkedIn account
+          </h3>
+          <p className="mt-2 text-[13.5px] leading-relaxed text-slate-600 dark:text-slate-400">
+            LinkedIn watches where an account signs in from, and an account that keeps showing up
+            from new places can get flagged or restricted. LinkedGrow keeps yours on one fixed
+            address in your country, so LinkedIn always sees it in the same place.
+          </p>
+          <p className="mt-2 text-[13.5px] leading-relaxed text-slate-600 dark:text-slate-400">
+            Your lifetime licence covers the writing tools. This address is the one thing that
+            costs us money every month, so it runs on credits, and 1 credit keeps 1 LinkedIn
+            account connected for 1 month. We email you before your last month ends.
+          </p>
+          <p className="mt-3 text-[13.5px] font-medium text-slate-900 dark:text-white">
+            {addressCredits > 0
+              ? `You have ${addressCredits} month${addressCredits === 1 ? "" : "s"} of address left.`
+              : "You have no months of address left."}
+          </p>
+          <div className="mt-4 flex flex-wrap gap-3">
+            {ADDRESS_CREDIT_PACKS.map((pack) => (
+              <Button
+                key={pack.months}
+                disabled={buyingMonths !== null}
+                onClick={() => buyCredits(pack.months)}
+                size="sm"
+                type="button"
+                variant={pack.months === 6 ? "default" : "outline"}
+              >
+                {buyingMonths === pack.months && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                {pack.months} months for ${pack.usd}
+              </Button>
+            ))}
+          </div>
+          {buyError && (
+            <p className="mt-3 text-[13px] text-red-600 dark:text-red-400">{buyError}</p>
+          )}
+        </div>
+      )}
 
       <ConnectLinkedInDialog
         onConnected={(id) => afterChange(id)}

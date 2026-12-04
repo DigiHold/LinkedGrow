@@ -131,6 +131,18 @@ export const EXTRA_AGENT_PRICE = 39;
  */
 export const MAX_EXTRA_AGENTS = 10;
 
+/**
+ * Address credits, sold by the pack: 1 credit is 1 month of dedicated address
+ * for 1 LinkedIn account. How a lifetime licence pays for the address its
+ * posts go out through, since Nicolas pays for none (2026-12-04). A month of
+ * address costs $2.50 to $3.50 at the supplier depending on the country (dry
+ * runs on all 24, 2026-12-04), so $5 a month leaves room for the card fees.
+ */
+export const ADDRESS_CREDIT_PACKS = [
+  { months: 6, usd: 30 },
+  { months: 12, usd: 55 },
+] as const;
+
 export const FEATURE_INFO: Record<keyof PlanFeatures, { name: string; description: string; icon: string }> = {
   abTesting: {
     name: "A/B testing",
@@ -264,6 +276,37 @@ export function hasAgentSubscription(user: {
   dealExpiresAt?: Date | number | null;
 }): boolean {
   return hasAgentSubscriptionFor(EDITION, user);
+}
+
+/**
+ * Whether a workspace may connect a LinkedIn account, which buys it a
+ * dedicated address within minutes.
+ *
+ * Anybody whose agents are paid for may, and so may a workspace holding
+ * address credits: months of address bought up front, the way a lifetime
+ * licence pays for the address its posts go out through. Nobody else, so no
+ * address is ever bought on Nicolas's money (2026-12-04).
+ */
+export function mayConnectAccountFor(
+  edition: Edition,
+  user: {
+    stripeSubscriptionId?: string | null;
+    isAdmin?: boolean | null;
+    dealExpiresAt?: Date | number | null;
+    addressCredits?: number | null;
+  },
+  now = Date.now()
+): boolean {
+  if (hasAgentSubscriptionFor(edition, user, now)) return true;
+  return Number(user.addressCredits ?? 0) > 0;
+}
+export function mayConnectAccount(user: {
+  stripeSubscriptionId?: string | null;
+  isAdmin?: boolean | null;
+  dealExpiresAt?: Date | number | null;
+  addressCredits?: number | null;
+}): boolean {
+  return mayConnectAccountFor(EDITION, user);
 }
 
 /** Whether a prepaid deal is still running. The session carries the date in milliseconds, the row as a Date. */

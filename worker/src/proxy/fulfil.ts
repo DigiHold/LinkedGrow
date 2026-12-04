@@ -4,6 +4,7 @@ import { log, logError } from "../logger.ts";
 import { decryptSecret } from "../crypto.ts";
 import { requireEnv } from "../config.ts";
 import { instance } from "../instance.ts";
+import { giveBackAddressCredit, takeAddressCredit } from "./credits.ts";
 import {
   PROXY_SELLER_BASE,
   countryIdFor,
@@ -309,36 +310,58 @@ async function recordOrder(rowId: string, orderId: string | number): Promise<voi
  * will not buy it a second time under any circumstances. It goes looking for
  * the address that order bought instead.
  */
-async function fulfil(row: { id: string; country: string; providerRef: string }): Promise<void> {
+async function fulfil(row: {
+  id: string;
+  country: string;
+  providerRef: string;
+  ownerId: string;
+  funding: "plan" | "credit";
+}): Promise<void> {
   let orderId = row.providerRef;
 
   if (!orderId) {
-    // An address already paid for and not attached to anybody is worth more
-    // than a new one: same country, same term already running. Until now every
-    // account bought its own even when the buffer had one sitting free, which
-    // is the plan's own model (5c) not being implemented rather than a choice.
-    const reused = await claimFromPool(row);
-    if (reused) return;
+    // A workspace that pays by credit gives one month of credit for this
+    // address before anything is bought, and gets it back if nothing comes of
+    // it. No credit, no purchase: Nicolas pays for no address (2026-12-04).
+    const paidByCredit = row.funding === "credit";
+    if (paidByCredit && !(await takeAddressCredit(row.ownerId))) {
+      throw new Error("No address credit left for this workspace, nothing bought");
+    }
+    let committed = false;
+    try {
+      // An address already paid for and not attached to anybody is worth more
+      // than a new one: same country, same term already running. Until now every
+      // account bought its own even when the buffer had one sitting free, which
+      // is the plan's own model (5c) not being implemented rather than a choice.
+      const reused = await claimFromPool(row);
+      if (reused) {
+        committed = true;
+        return;
+      }
 
-    const id = await countryId(row.country);
+      const id = await countryId(row.country);
 
-    // Dry run first, every time. It is the only way to see an insufficient
-    // balance before the money is gone rather than after.
-    const calc = await call<{ warning?: string; total?: number }>(
-      "POST",
-      "order/calc",
-      orderBody(id, "1m", 1)
-    );
-    if (calc.warning) throw new Error(calc.warning);
+      // Dry run first, every time. It is the only way to see an insufficient
+      // balance before the money is gone rather than after.
+      const calc = await call<{ warning?: string; total?: number }>(
+        "POST",
+        "order/calc",
+        orderBody(id, "1m", 1)
+      );
+      if (calc.warning) throw new Error(calc.warning);
 
-    const order = await call<{ orderId?: number }>("POST", "order/make", orderBody(id, "1m", 1));
-    if (!order.orderId) throw new Error("Order returned no id");
+      const order = await call<{ orderId?: number }>("POST", "order/make", orderBody(id, "1m", 1));
+      if (!order.orderId) throw new Error("Order returned no id");
 
-    // Written down immediately, before the address lookup, the exit check or
-    // anything else that can throw. From this line on, no failure can cause
-    // this row to be bought again.
-    orderId = String(order.orderId);
-    await recordOrder(row.id, orderId);
+      // Written down immediately, before the address lookup, the exit check or
+      // anything else that can throw. From this line on, no failure can cause
+      // this row to be bought again.
+      orderId = String(order.orderId);
+      committed = true;
+      await recordOrder(row.id, orderId);
+    } finally {
+      if (paidByCredit && !committed) await giveBackAddressCredit(row.ownerId);
+    }
   }
 
   const mine = await addressForOrder(orderId);
@@ -442,21 +465,27 @@ async function fulfil(row: { id: string; country: string; providerRef: string })
  * one bought for it, and on 2026-12-04 five of the eleven waiting rows were
  * exactly that, queued ahead of two paying customers. A row whose order is
  * already paid is always finished, because its money has left either way. A
+ * workspace that does not pay by plan but holds address credits is served too,
+ * and pays with one of them (see fulfil). A
  * row whose LinkedIn account was deleted while it waited is never bought: no
  * account could use the address. A self hosted instance bills nobody, so
  * there every waiting row that still has its account is served.
  */
 export async function pendingToFulfil(
   edition = EDITION
-): Promise<Array<{ id: string; country: string; providerRef: string }>> {
+): Promise<Array<{ id: string; country: string; providerRef: string; ownerId: string; funding: "plan" | "credit" }>> {
+  const paying = `(1 ${renewClause(edition)})`;
   const { rows } = await db().execute(
-    `SELECT pa.id, pa.country, COALESCE(pa.provider_ref, '') AS provider_ref
+    `SELECT pa.id, pa.country, COALESCE(pa.provider_ref, '') AS provider_ref,
+            COALESCE(u.id, '') AS owner_id,
+            CASE WHEN ${paying} THEN 1 ELSE 0 END AS paying
        FROM proxy_allocations pa
        LEFT JOIN linkedin_accounts la ON la.id = pa.linkedin_account_id
        LEFT JOIN users u ON u.id = COALESCE(la.workspace_id, pa.workspace_id)
       WHERE pa.status = 'ordering'
         AND (COALESCE(pa.provider_ref, '') != ''
-             OR (pa.linkedin_account_id IS NOT NULL ${renewClause(edition)}))
+             OR (pa.linkedin_account_id IS NOT NULL
+                 AND (${paying} OR COALESCE(u.address_credits, 0) > 0)))
       ORDER BY pa.created_at
       LIMIT 25`
   );
@@ -464,6 +493,10 @@ export async function pendingToFulfil(
     id: String(r.id),
     country: String(r.country),
     providerRef: String(r.provider_ref ?? ""),
+    ownerId: String(r.owner_id ?? ""),
+    // A workspace that does not pay by plan pays by address credit, one per
+    // month of address, taken at the moment of purchase (takeAddressCredit).
+    funding: Number(r.paying ?? 0) === 1 ? ("plan" as const) : ("credit" as const),
   }));
 }
 
@@ -502,9 +535,10 @@ export async function fulfilPendingAllocations(): Promise<void> {
   const paid = rows.filter((r) => r.providerRef).length;
   log("addresses to set up", { waiting: rows.length, alreadyPaid: paid });
 
-  for (const { id, country, providerRef } of rows) {
+  for (const row of rows) {
+    const { id, country, providerRef } = row;
     try {
-      await fulfil({ id, country, providerRef });
+      await fulfil(row);
       backoff.delete(id);
     } catch (error) {
       const failures = (backoff.get(id)?.failures ?? 0) + 1;

@@ -99,3 +99,22 @@ test("a bought address is checked against the registry, not just a geo database"
   // stop every signup in a country whose whole range is registered elsewhere.
   assert.match(src, /registry_country = \?/, "the mismatch is not written down anywhere");
 });
+
+/**
+ * A month of address paid by credit takes the credit before anything is
+ * bought, inside the guard that only buys once, and gives it back whenever no
+ * address came of it: a refused dry run, a failed order, an empty catalogue.
+ */
+test("a credit pays for the purchase, and comes back when nothing was bought", () => {
+  const fn = src.slice(src.indexOf("async function fulfil("));
+  const body = fn.slice(0, fn.indexOf("\n}\n"));
+  const guard = body.indexOf("if (!orderId)");
+  const take = body.indexOf("takeAddressCredit(");
+  const make = body.indexOf('"order/make"');
+  const giveBack = body.indexOf("giveBackAddressCredit(");
+  assert.ok(take > guard, "the credit is taken outside the buy-once guard");
+  assert.ok(take < make, "the credit is taken after the order instead of before it");
+  assert.ok(giveBack > 0, "a credit taken for a purchase that failed is never given back");
+  assert.match(body, /finally\s*\{[\s\S]*giveBackAddressCredit/, "the credit is not returned on every failure path");
+  assert.match(body, /committed = true;\s*\n\s*await recordOrder/, "a paid order could still give its credit back");
+});

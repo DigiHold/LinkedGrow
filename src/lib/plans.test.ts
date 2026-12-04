@@ -6,6 +6,7 @@ import {
   agentQuotaForEdition,
   hasAgentSubscriptionFor,
   isDealActive,
+  mayConnectAccountFor,
   effectiveAgentQuotaFor,
   isWithinLimitFor,
   isUnlimitedQuota,
@@ -56,4 +57,13 @@ test("cloud: a prepaid deal opens the agents until the day it ends", () => {
     hasAgentSubscriptionFor(c, { stripeSubscriptionId: null, isAdmin: false, dealExpiresAt: lastYear }, now),
     false
   );
+});
+
+test("cloud: connecting an account needs a plan, a running deal, or address credits", () => {
+  const c = "cloud" as const;
+  const base = { stripeSubscriptionId: null, isAdmin: false, dealExpiresAt: null };
+  assert.equal(mayConnectAccountFor(c, { ...base, addressCredits: 0 }), false);
+  assert.equal(mayConnectAccountFor(c, { ...base, addressCredits: 3 }), true);
+  assert.equal(mayConnectAccountFor(c, { ...base, stripeSubscriptionId: "sub_1", addressCredits: 0 }), true);
+  assert.equal(mayConnectAccountFor("self-hosted", { ...base, addressCredits: 0 }), true);
 });

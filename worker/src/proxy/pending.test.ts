@@ -10,7 +10,8 @@ async function freshDb(): Promise<void> {
     `CREATE TABLE users (
        id TEXT PRIMARY KEY, plan TEXT NOT NULL DEFAULT 'free',
        stripe_subscription_id TEXT, is_lifetime_deal INTEGER NOT NULL DEFAULT 0,
-       is_admin INTEGER NOT NULL DEFAULT 0, deal_expires_at INTEGER)`,
+       is_admin INTEGER NOT NULL DEFAULT 0, deal_expires_at INTEGER,
+       address_credits INTEGER NOT NULL DEFAULT 0)`,
     `CREATE TABLE linkedin_accounts (id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL)`,
     `CREATE TABLE proxy_allocations (
        id TEXT PRIMARY KEY, workspace_id TEXT, country TEXT NOT NULL,
@@ -80,6 +81,30 @@ test("a waiting row whose LinkedIn account is gone is never bought", async () =>
   await waiting("kept", "subscriber", 2);
   const rows = await pendingToFulfil("cloud");
   assert.deepEqual(rows.map((r) => r.id), ["kept"]);
+});
+
+/**
+ * A lifetime holder with address credits gets the address, paid by a credit
+ * rather than by Nicolas; one without credits gets nothing bought.
+ */
+test("a workspace with address credits is served, and says it pays by credit", async () => {
+  await freshDb();
+  await db().batch([
+    `INSERT INTO users (id, stripe_subscription_id) VALUES ('subscriber', 'sub_1')`,
+    `INSERT INTO users (id, is_lifetime_deal, address_credits) VALUES ('ltd-credits', 1, 2)`,
+    `INSERT INTO users (id, is_lifetime_deal, address_credits) VALUES ('ltd-empty', 1, 0)`,
+  ]);
+  await waiting("a-subscriber", "subscriber", 1);
+  await waiting("b-ltd-credits", "ltd-credits", 2);
+  await waiting("c-ltd-empty", "ltd-empty", 3);
+  const rows = await pendingToFulfil("cloud");
+  assert.deepEqual(
+    rows.map((r) => [r.id, r.ownerId, r.funding]),
+    [
+      ["a-subscriber", "subscriber", "plan"],
+      ["b-ltd-credits", "ltd-credits", "credit"],
+    ]
+  );
 });
 
 test("an order that was already paid is still finished, whoever owns it now", async () => {

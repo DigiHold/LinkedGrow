@@ -4,6 +4,7 @@ import { log } from "../logger.ts";
 import { call } from "../proxy/fulfil.ts";
 import { notifyOps } from "../notify.ts";
 import { prolongBody, supplierDate } from "../../../shared/proxy-seller-api.ts";
+import { giveBackAddressCredit, takeAddressCredit } from "../proxy/credits.ts";
 
 /**
  * The daily renewal of the dedicated addresses, and the only thing in the
@@ -100,7 +101,8 @@ export async function renewProxiesPass(): Promise<RenewSummary> {
   // cloud text evaluates to NULL, which the CASE reads as not paying.
   const { rows } = await db().execute({
     sql: `SELECT pa.id, pa.provider_ref, pa.last_exit_ip, pa.country, pa.status,
-                 pa.linkedin_account_id,
+                 pa.linkedin_account_id, COALESCE(u.id, '') AS owner_id,
+                 COALESCE(u.address_credits, 0) AS credits,
                  CASE WHEN 1 ${renewClause(EDITION)} THEN 1 ELSE 0 END AS paying
             FROM proxy_allocations pa
             LEFT JOIN linkedin_accounts la ON la.id = pa.linkedin_account_id
@@ -120,7 +122,10 @@ export async function renewProxiesPass(): Promise<RenewSummary> {
     const item = ref ? byOrder.get(ref) : undefined;
     const bound = row.linkedin_account_id != null;
     const paying = Number(row.paying ?? 0) === 1;
-    const deserves = bound && paying && String(row.status) === "active";
+    // A workspace that does not pay by plan can pay for its address with
+    // credits, one per month, taken below just before the renewal is paid.
+    const credits = Number(row.credits ?? 0);
+    const deserves = bound && String(row.status) === "active" && (paying || credits > 0);
 
     if (!item) {
       if (deserves) {
@@ -175,7 +180,21 @@ export async function renewProxiesPass(): Promise<RenewSummary> {
       continue;
     }
 
-    await call("POST", "prolong/make/isp", prolongBody([Number(item.id)], PERIOD));
+    // Paid by credit: the credit goes first, and comes back if the renewal
+    // fails. With no credit left the address is not renewed and lapses at its
+    // own term, which the reminders warned about.
+    const byCredit = !paying;
+    if (byCredit && !(await takeAddressCredit(String(row.owner_id)))) {
+      lapsing++;
+      log("not renewed, no address credit left", { order: ref, ip: item.ip, days_left: daysLeft });
+      continue;
+    }
+    try {
+      await call("POST", "prolong/make/isp", prolongBody([Number(item.id)], PERIOD));
+    } catch (error) {
+      if (byCredit) await giveBackAddressCredit(String(row.owner_id));
+      throw error;
+    }
 
     // Read back and verify the two things the customer actually depends on:
     // the same IP, and a later end.

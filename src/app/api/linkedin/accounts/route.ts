@@ -6,7 +6,7 @@ import { and, asc, count, eq } from "drizzle-orm";
 import { loadSessionUser } from "@/lib/auth-user";
 import { encryptApiKey, EncryptionNotConfiguredError } from "@/lib/encryption";
 import { rateLimit, getClientIP } from "@/lib/rate-limit";
-import { agentQuotaFor, effectivePlan, hasAgentSubscription } from "@/lib/plans";
+import { agentQuotaFor, effectivePlan, mayConnectAccount } from "@/lib/plans";
 
 /**
  * The connected LinkedIn accounts in this workspace, for the agent wizard's
@@ -72,14 +72,19 @@ export async function GET() {
     // route a cardless user to the trial checkout instead of a dead form.
     // Same condition as the POST below.
     const owner = data.owner ?? data.user;
-    const subscribed = hasAgentSubscription({
+    const subscribed = mayConnectAccount({
       stripeSubscriptionId: owner.stripeSubscriptionId,
       isAdmin: data.user.isAdmin,
       dealExpiresAt: owner.dealExpiresAt,
+      addressCredits: owner.addressCredits,
     });
 
     return NextResponse.json({
       subscribed,
+      // What the panel needs to offer address credits instead of a trial: a
+      // lifetime licence pays for its address that way, never by plan.
+      lifetime: !!owner.isLifetimeDeal,
+      addressCredits: Number(owner.addressCredits ?? 0),
       accounts: rows.map((r) => ({
         id: r.id,
         // Selected above for a reason and then dropped here, which took the
@@ -147,15 +152,16 @@ export async function POST(request: NextRequest) {
      * Card first, connection second.
      *
      * Connecting buys a dedicated address within minutes, so it is open only
-     * to accounts that pay for it. A lifetime licence is not one of them: it
-     * bought the posting tools once, not an address every month, and Nicolas
-     * pays for none (2026-12-04).
+     * to accounts that pay for it: by plan, by a running deal, or with address
+     * credits (how a lifetime licence pays for its address). Nicolas pays for
+     * none (2026-12-04).
      */
     const owner = data.owner ?? data.user;
-    const mayConnect = hasAgentSubscription({
+    const mayConnect = mayConnectAccount({
       stripeSubscriptionId: owner.stripeSubscriptionId,
       isAdmin: data.user.isAdmin,
       dealExpiresAt: owner.dealExpiresAt,
+      addressCredits: owner.addressCredits,
     });
     if (!mayConnect) {
       return NextResponse.json(

@@ -42,6 +42,8 @@ export const users = sqliteTable("users", {
   /** A year bought up front through a marketplace code. No card, no Stripe row: the date is the contract. */
   dealSource: text("deal_source", { enum: ["appsumo"] }),
   dealExpiresAt: integer("deal_expires_at", { mode: "timestamp" }),
+  /** Months of dedicated address paid up front, one taken per bought or renewed month. */
+  addressCredits: integer("address_credits").notNull().default(0),
   stripeCustomerId: text("stripe_customer_id"),
   stripeSubscriptionId: text("stripe_subscription_id"),
   billingInterval: text("billing_interval", { enum: ["month", "year"] }),

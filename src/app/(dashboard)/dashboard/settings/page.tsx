@@ -56,7 +56,7 @@ import { cn } from "@/lib/utils";
 import { FieldActions } from "@/components/dashboard/ui/page";
 import { LinkedInAccountsPanel } from "@/components/dashboard/linkedin/accounts-panel";
 import { CONTENT_LANGUAGES } from "@/lib/content-languages";
-import { hasAgentSubscription, UPGRADE_PATH } from "@/lib/plans";
+import { mayConnectAccount, UPGRADE_PATH } from "@/lib/plans";
 import { isCloud, isSelfHosted } from "@/lib/edition";
 
 // Common timezones grouped by region with abbreviations and UTC offsets
@@ -150,16 +150,17 @@ function isSettingsTab(value: string | null): value is SettingsTab {
 function SettingsContent() {
   /**
    * Who may connect a LinkedIn account: anybody who pays for the dedicated
-   * address it needs, and admins. The middleware already walls the rest out
+   * address it needs (by plan, deal or address credits), and admins. The middleware already walls the rest out
    * of the dashboard; settings stays reachable so they can pay, which is why
    * this panel needs its own check.
    */
   const { theme, setTheme } = useTheme();
   const { data: session, update: updateSession } = useSession();
-  const canConnectLinkedIn = hasAgentSubscription({
+  const canConnectLinkedIn = mayConnectAccount({
     stripeSubscriptionId: session?.user?.stripeSubscriptionId,
     isAdmin: session?.user?.isAdmin,
     dealExpiresAt: session?.user?.dealExpiresAt,
+    addressCredits: session?.user?.addressCredits,
   });
   const searchParams = useSearchParams();
   const [mounted, setMounted] = useState(false);
