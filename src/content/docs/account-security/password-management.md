@@ -72,9 +72,16 @@ Do not use easily guessable passwords such as:
 
 ### Watch for Phishing
 
+<!-- edition: self-hosted -->
 LinkedGrow never asks for your password by email or by message. If something asks you for it, do not answer and tell whoever administers your instance.
 
 Check the address in the browser bar before you type your credentials, because the only address that should ever ask for them is the one your administrator gave you.
+<!-- /edition -->
+<!-- edition: cloud -->
+LinkedGrow never asks for your password by email or by message. If something asks you for it, do not answer, and forward it to [contact@linkedgrow.ai](mailto:contact@linkedgrow.ai).
+
+Check the address in the browser bar before you type your credentials, because linkedgrow.ai is the only address that should ever ask for them.
+<!-- /edition -->
 
 ## Accounts Using Social Login Only
 
@@ -87,4 +94,9 @@ Having both a password and a social login gives you flexibility in how you acces
 
 ## Questions?
 
+<!-- edition: self-hosted -->
 If the reset email never arrives or you still cannot sign in, ask whoever administers your instance. They can set a new password for your account from Dashboard, Admin, Users.
+<!-- /edition -->
+<!-- edition: cloud -->
+If the reset email never arrives or you still cannot sign in, write to [contact@linkedgrow.ai](mailto:contact@linkedgrow.ai) from the address on your account, and we can set a new password for it.
+<!-- /edition -->

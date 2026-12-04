@@ -64,6 +64,7 @@ After disabling 2FA, you will only need your password to sign in. We recommend k
 
 ## Lost Access to Your Authenticator
 
+<!-- edition: self-hosted -->
 If you lose your phone or cannot open your authenticator app, nobody can sign you in from the outside, because the code is checked against a secret only your own row holds. The way back in is a command the administrator of the instance runs, which clears the two factor fields on your account so that your password alone signs you in again.
 
 On a self hosted instance, from the folder holding `docker-compose.yml`:
@@ -75,6 +76,12 @@ docker compose exec app npm run db:clear-2fa -- you@example.com
 The command names the address it cleared, and it stops with a message when no account on that instance uses the address. Every session opened before it runs is signed out, so another browser that was still signed in has to sign in again.
 
 On the hosted service at linkedgrow.ai, write to contact@linkedgrow.ai from the address on the account and we run the same command for you.
+<!-- /edition -->
+<!-- edition: cloud -->
+If you lose your phone or cannot open your authenticator app, nobody can send you a code instead, because the code is checked against a secret only your own account holds. Write to [contact@linkedgrow.ai](mailto:contact@linkedgrow.ai) from the address on the account, and we clear 2FA on it so that your password alone signs you in again.
+
+Every session opened before that is signed out, so another browser that was still signed in has to sign in again.
+<!-- /edition -->
 
 Once you are back in, set 2FA up again straight away with your new device or app. The old secret is gone and the old QR code no longer works, so go to **Settings** and enable it again with a new one.
 

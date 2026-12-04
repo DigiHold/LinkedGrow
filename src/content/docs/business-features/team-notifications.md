@@ -25,4 +25,9 @@ LinkedGrow does not like, comment or repost on a team member's behalf, and that 
 
 ## Questions?
 
+<!-- edition: self-hosted -->
 The team screens and the email provider behind the invitations are set up by your instance administrator, and anything broken belongs on the [LinkedGrow issue tracker](https://github.com/DigiHold/LinkedGrow/issues).
+<!-- /edition -->
+<!-- edition: cloud -->
+On linkedgrow.ai the Team screens sit on the Business plan, and LinkedGrow sends the invitation emails itself. If anything there does not work, write to [contact@linkedgrow.ai](mailto:contact@linkedgrow.ai).
+<!-- /edition -->

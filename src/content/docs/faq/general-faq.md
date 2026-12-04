@@ -17,7 +17,12 @@ For setup instructions, see the [BYOK documentation](/docs/byok).
 
 ## How much does the AI cost?
 
+<!-- edition: self-hosted -->
 The AI costs whatever your provider charges for what your instance used, and nothing is added on top of it. A generated post runs from a fraction of a cent to a few cents depending on the model, so the monthly figure follows how much you write. The agents spend a separate key, the one the administrator pasted in the setup wizard, under a daily ceiling per agent and a monthly ceiling per LinkedIn account.
+<!-- /edition -->
+<!-- edition: cloud -->
+The writing tools cost whatever your provider charges for what you generate, and nothing is added on top of it. A generated post runs from a fraction of a cent to a few cents depending on the model, so the monthly figure follows how much you write. The agents run on LinkedGrow's own key and their AI comes with your plan, under a daily ceiling per agent and a monthly ceiling per LinkedIn account.
+<!-- /edition -->
 
 You can monitor your AI spending directly through your AI provider's dashboard (such as the OpenAI usage page or Anthropic console).
 
@@ -33,6 +38,7 @@ No, not if you use the voice training feature. LinkedGrow's voice training analy
 
 The Algorithm Score is a real-time rating that evaluates how well your post is optimized for LinkedIn's algorithm. It analyzes factors like post length, formatting, hook strength, call to action, hashtag usage, and readability. The score updates as you edit, giving you instant feedback to improve your post's potential reach before publishing.
 
+<!-- edition: self-hosted -->
 ## What is different about running it yourself
 
 - **You own the installation** - the code is licensed under the AGPL-3.0 and the instance runs on your server, so your leads and your drafts never leave it
@@ -40,6 +46,16 @@ The Algorithm Score is a real-time rating that evaluates how well your post is o
 - **Voice training** - the generator learns how you write instead of producing a house tone
 - **Your own AI key** - the bill arrives from your provider for exactly what you used, and you pick the model it runs on
 - **No tier above yours** - every feature is available to every user of the instance, and the only limits are the ones the administrator sets, apart from one cap in the code: a network notification group holds 20 members
+<!-- /edition -->
+<!-- edition: cloud -->
+## What is different about LinkedGrow
+
+- **Nothing to install** - linkedgrow.ai runs the app and the agents for you, so there is no server of yours to keep up
+- **No LinkedIn API** - the agents work in a real Chrome signed in to your account, which is why they can invite, message and publish at all
+- **Voice training** - the generator learns how you write instead of producing a house tone
+- **Your own AI key for posts** - your provider bills you for exactly what you generate, while the AI your agents run on comes with your plan
+- **2 plans** - Pro includes 2 agents, and Business includes 3 and adds teams, A/B testing and advanced analytics
+<!-- /edition -->
 
 ## Can I use multiple AI providers?
 
@@ -51,7 +67,12 @@ Yes, your API key is encrypted at rest and in transit. It is never stored in pla
 
 ## How do I get help?
 
+<!-- edition: self-hosted -->
 Start with this documentation, which has a guide for every LinkedGrow feature. If something is broken, open an issue on the [LinkedGrow GitHub repository](https://github.com/DigiHold/LinkedGrow/issues) and describe what you did and what happened instead.
+<!-- /edition -->
+<!-- edition: cloud -->
+Start with this documentation, which has a guide for every LinkedGrow feature. If something is broken, write to [contact@linkedgrow.ai](mailto:contact@linkedgrow.ai) and describe what you did and what happened instead.
+<!-- /edition -->
 
 ## What AI models are supported?
 
@@ -72,4 +93,9 @@ No, and there is no picker for a company page anywhere in the product. A post go
 
 ## I have a question that is not listed here
 
+<!-- edition: self-hosted -->
 If your question is not covered in this FAQ or elsewhere in the documentation, open an issue on the [LinkedGrow GitHub repository](https://github.com/DigiHold/LinkedGrow/issues). Questions that come up often are added to this page for everyone.
+<!-- /edition -->
+<!-- edition: cloud -->
+If your question is not covered in this FAQ or elsewhere in the documentation, write to [contact@linkedgrow.ai](mailto:contact@linkedgrow.ai).
+<!-- /edition -->

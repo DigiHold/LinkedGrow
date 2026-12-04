@@ -35,8 +35,17 @@ Every lead your agents have touched is remembered across all of them. Two of you
 
 ## When the AI spending ceiling is reached
 
+<!-- edition: self-hosted -->
 Your agents think on the AI key the administrator pasted in the setup wizard, under 2 ceilings that the same screen sets, $1 a day per agent and $12 a month per LinkedIn account by default. Both are editable afterwards in Settings, Instance.
 
 The monthly figure is a pool rather than a fixed line per agent. It is the account ceiling multiplied by the number of agents running on that account, and the 2 kinds of work draw on it differently. Looking for new people stops once 80% of the pool is spent, while an agent answering somebody who already wrote to you keeps going on what is left, because going quiet on a warm lead costs you more than a thin month of mining.
 
 When either ceiling is reached the pass ends there. The agent records what it spent, you get that on its page and by email, nothing is retried on LinkedIn and nothing is deleted. It picks up on its own once the day or the month rolls forward, or as soon as the administrator raises the number.
+<!-- /edition -->
+<!-- edition: cloud -->
+Your agents think on LinkedGrow's own AI key, and that AI comes with your plan, so you never add a key for them. They work under 2 ceilings, $1 a day per agent and a monthly pool for each LinkedIn account.
+
+The monthly figure is a pool rather than a fixed line per agent. On a subscription it is $12 multiplied by the number of agents running on that LinkedIn account, and an account paid with account credits gets a single pool of $9 a month, whatever the number of agents on it. The 2 kinds of work draw on the pool differently. Looking for new people stops once 80% of the pool is spent, while an agent answering somebody who already wrote to you keeps going on what is left, because going quiet on a warm lead costs you more than a thin month of mining.
+
+When either ceiling is reached the pass ends there. The agent records what it spent, you get that on its page and by email, nothing is retried on LinkedIn and nothing is deleted. It picks up on its own once the day or the month rolls forward.
+<!-- /edition -->
