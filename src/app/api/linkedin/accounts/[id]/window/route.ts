@@ -154,7 +154,6 @@ export async function POST(
       const mayConnect = mayConnectAccount({
         stripeSubscriptionId: owner.stripeSubscriptionId,
         isAdmin: data.user.isAdmin,
-        dealExpiresAt: owner.dealExpiresAt,
         addressCredits: owner.addressCredits,
       });
       if (!mayConnect) {

@@ -5,8 +5,9 @@ import {
   canAccessFeatureFor,
   agentQuotaForEdition,
   hasAgentSubscriptionFor,
-  isDealActive,
   mayConnectAccountFor,
+  ACCOUNT_CREDIT_PACKS,
+  ADDRESS_CREDIT_PACKS,
   effectiveAgentQuotaFor,
   isWithinLimitFor,
   isUnlimitedQuota,
@@ -39,31 +40,27 @@ test("cloud: today's answers are unchanged", () => {
   assert.equal(isUnlimitedQuota(3), false);
 });
 
-test("cloud: a prepaid deal opens the agents until the day it ends", () => {
+test("cloud: an AppSumo licence opens the agents for life, nothing else does", () => {
   const c = "cloud" as const;
-  const now = Date.UTC(2026, 11, 1);
-  const nextYear = new Date(Date.UTC(2027, 10, 30));
-  const lastYear = new Date(Date.UTC(2025, 10, 30));
-  assert.equal(isDealActive(nextYear, now), true);
-  assert.equal(isDealActive(nextYear.getTime(), now), true);
-  assert.equal(isDealActive(lastYear, now), false);
-  assert.equal(isDealActive(null, now), false);
-  assert.equal(isDealActive(undefined, now), false);
-  assert.equal(
-    hasAgentSubscriptionFor(c, { stripeSubscriptionId: null, isAdmin: false, dealExpiresAt: nextYear }, now),
-    true
-  );
-  assert.equal(
-    hasAgentSubscriptionFor(c, { stripeSubscriptionId: null, isAdmin: false, dealExpiresAt: lastYear }, now),
-    false
-  );
+  assert.equal(hasAgentSubscriptionFor(c, { stripeSubscriptionId: null, isAdmin: false, dealSource: "appsumo" }), true);
+  assert.equal(hasAgentSubscriptionFor(c, { stripeSubscriptionId: null, isAdmin: false, dealSource: null }), false);
 });
 
-test("cloud: connecting an account needs a plan, a running deal, or address credits", () => {
+test("cloud: connecting an account needs a plan or credits, a licence alone never buys an address", () => {
   const c = "cloud" as const;
-  const base = { stripeSubscriptionId: null, isAdmin: false, dealExpiresAt: null };
+  const base = { stripeSubscriptionId: null, isAdmin: false, dealSource: null };
   assert.equal(mayConnectAccountFor(c, { ...base, addressCredits: 0 }), false);
   assert.equal(mayConnectAccountFor(c, { ...base, addressCredits: 3 }), true);
   assert.equal(mayConnectAccountFor(c, { ...base, stripeSubscriptionId: "sub_1", addressCredits: 0 }), true);
+  assert.equal(mayConnectAccountFor(c, { ...base, isAdmin: true, addressCredits: 0 }), true);
+  // The licence holder, whatever else the row carries, connects only on a credit.
+  const licence = { ...base, dealSource: "appsumo" };
+  assert.equal(mayConnectAccountFor(c, { ...licence, addressCredits: 0 }), false);
+  assert.equal(mayConnectAccountFor(c, { ...licence, addressCredits: 1 }), true);
   assert.equal(mayConnectAccountFor("self-hosted", { ...base, addressCredits: 0 }), true);
+});
+
+test("credit packs: an AppSumo credit is a whole account month at $29, a lifetime address month stays $5", () => {
+  for (const pack of ACCOUNT_CREDIT_PACKS) assert.equal(pack.usd, pack.months * 29);
+  assert.deepEqual(ADDRESS_CREDIT_PACKS.map((p) => [p.months, p.usd]), [[6, 30], [12, 55]]);
 });

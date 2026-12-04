@@ -143,6 +143,25 @@ export const ADDRESS_CREDIT_PACKS = [
   { months: 12, usd: 55 },
 ] as const;
 
+/**
+ * Account credits, what an AppSumo licence runs on: 1 credit is 1 month of 1
+ * connected LinkedIn account, with its dedicated address, its agent and its
+ * publishing. Every code redeemed adds 1 (cloud, src/lib/redemption-codes.ts),
+ * and the rest are bought here. The licence itself is for life, so everything
+ * that costs Nicolas money every month is paid by these (2026-12-04). Worst
+ * case for one account month: $12 of agent AI at its monthly ceiling, $3.50 of
+ * address, about $2 of server and the card fees, so $29 never runs at a loss.
+ * Same column as the address credits (users.address_credits): the worker takes
+ * one per bought or renewed month either way, only the price and what the
+ * month includes differ.
+ */
+export const ACCOUNT_CREDIT_PRICE_USD = 29;
+export const ACCOUNT_CREDIT_PACKS = [
+  { months: 1, usd: ACCOUNT_CREDIT_PRICE_USD },
+  { months: 6, usd: 6 * ACCOUNT_CREDIT_PRICE_USD },
+  { months: 12, usd: 12 * ACCOUNT_CREDIT_PRICE_USD },
+] as const;
+
 export const FEATURE_INFO: Record<keyof PlanFeatures, { name: string; description: string; icon: string }> = {
   abTesting: {
     name: "A/B testing",
@@ -252,28 +271,28 @@ export function agentQuotaFor(plan: PlanId): number {
  * to them exactly as before; this gate guards the agent surface only.
  * Admins bypass: they run the house accounts.
  *
- * A prepaid deal counts as a subscription until the day it ends: the year was
- * paid for up front through a marketplace code, so there is no card and no
- * Stripe row behind it, and users.deal_expires_at is the whole contract.
+ * An AppSumo licence opens the agent surface for life with no card behind it.
+ * That is safe because the surface spends nothing by itself: an agent only runs
+ * on a connected account, and an account stays connected only while account
+ * credits pay for its month (mayConnectAccountFor, and the worker's renewal).
  */
 export function hasAgentSubscriptionFor(
   edition: Edition,
   user: {
     stripeSubscriptionId?: string | null;
     isAdmin?: boolean | null;
-    dealExpiresAt?: Date | number | null;
-  },
-  now = Date.now()
+    dealSource?: string | null;
+  }
 ): boolean {
   if (edition === "self-hosted") return true;
   if (user.isAdmin) return true;
-  if (isDealActive(user.dealExpiresAt, now)) return true;
+  if (user.dealSource === "appsumo") return true;
   return typeof user.stripeSubscriptionId === "string" && user.stripeSubscriptionId.length > 0;
 }
 export function hasAgentSubscription(user: {
   stripeSubscriptionId?: string | null;
   isAdmin?: boolean | null;
-  dealExpiresAt?: Date | number | null;
+  dealSource?: string | null;
 }): boolean {
   return hasAgentSubscriptionFor(EDITION, user);
 }
@@ -282,41 +301,31 @@ export function hasAgentSubscription(user: {
  * Whether a workspace may connect a LinkedIn account, which buys it a
  * dedicated address within minutes.
  *
- * Anybody whose agents are paid for may, and so may a workspace holding
- * address credits: months of address bought up front, the way a lifetime
- * licence pays for the address its posts go out through. Nobody else, so no
- * address is ever bought on Nicolas's money (2026-12-04).
+ * A subscription pays for it, and so do credits: months bought up front, the
+ * way a lifetime licence pays for its address and an AppSumo licence for its
+ * whole account month. An AppSumo licence on its own is not enough, it holds
+ * the surface for life but every month of account is a credit. Nobody else
+ * connects, so no address is ever bought on Nicolas's money (2026-12-04).
  */
 export function mayConnectAccountFor(
   edition: Edition,
   user: {
     stripeSubscriptionId?: string | null;
     isAdmin?: boolean | null;
-    dealExpiresAt?: Date | number | null;
     addressCredits?: number | null;
-  },
-  now = Date.now()
+  }
 ): boolean {
-  if (hasAgentSubscriptionFor(edition, user, now)) return true;
+  if (edition === "self-hosted") return true;
+  if (user.isAdmin) return true;
+  if (typeof user.stripeSubscriptionId === "string" && user.stripeSubscriptionId.length > 0) return true;
   return Number(user.addressCredits ?? 0) > 0;
 }
 export function mayConnectAccount(user: {
   stripeSubscriptionId?: string | null;
   isAdmin?: boolean | null;
-  dealExpiresAt?: Date | number | null;
   addressCredits?: number | null;
 }): boolean {
   return mayConnectAccountFor(EDITION, user);
-}
-
-/** Whether a prepaid deal is still running. The session carries the date in milliseconds, the row as a Date. */
-export function isDealActive(
-  dealExpiresAt: Date | number | null | undefined,
-  now = Date.now()
-): boolean {
-  if (dealExpiresAt === null || dealExpiresAt === undefined) return false;
-  const endsAt = dealExpiresAt instanceof Date ? dealExpiresAt.getTime() : dealExpiresAt;
-  return Number.isFinite(endsAt) && endsAt > now;
 }
 
 /** How many agents may run in total: the plan, plus whatever was bought on top. */
