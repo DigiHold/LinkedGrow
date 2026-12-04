@@ -109,3 +109,23 @@ export function supplierDate(value: string | undefined): Date | null {
   if (!m) return null;
   return new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1]), 23, 59, 59);
 }
+
+export interface PaymentMethod {
+  id?: string | number;
+  name?: string;
+}
+
+/**
+ * The id of the card method in balance/payments/list, or null.
+ *
+ * v2 ids are opaque strings, so the number 30 the top up sent under v1 means
+ * nothing any more. The list carries no type field, only a name, and a card
+ * method nobody can find makes the top up fail loudly rather than pick another.
+ */
+export function cardPaymentId(
+  methods: PaymentMethod[] | { items?: PaymentMethod[] }
+): string | number | null {
+  const list = Array.isArray(methods) ? methods : methods.items ?? [];
+  const card = list.find((m) => /visa|mastercard/i.test(m.name ?? ""));
+  return card?.id ?? null;
+}

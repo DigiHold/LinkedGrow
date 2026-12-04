@@ -2,6 +2,7 @@ import { db } from "../db.ts";
 import { log } from "../logger.ts";
 import { call } from "../proxy/fulfil.ts";
 import { notifyOps } from "../notify.ts";
+import { cardPaymentId, type PaymentMethod } from "../../../shared/proxy-seller-api.ts";
 
 /**
  * The daily guard on the supplier balance.
@@ -22,7 +23,6 @@ import { notifyOps } from "../notify.ts";
 
 const THRESHOLD_USD = 25;
 const TOPUP_USD = 100;
-const CARD_PAYMENT_ID = 30; // "Visa / MasterCard" in balance/payments/list
 
 export interface BalanceSummary {
   usd: number;
@@ -39,9 +39,14 @@ export async function balanceTopupPass(): Promise<BalanceSummary> {
     return { usd, topupUrl: null };
   }
 
+  const methods = await call<PaymentMethod[] | { items?: PaymentMethod[] }>("GET", "balance/payments/list");
+  const paymentId = cardPaymentId(methods);
+  if (paymentId === null) {
+    throw new Error(`supplier balance is down to $${usd} and no card payment method is listed, top up by hand`);
+  }
   const payment = await call<{ url?: string }>("POST", "balance/add", {
     summ: TOPUP_USD,
-    paymentId: CARD_PAYMENT_ID,
+    paymentId,
   });
   const url = payment?.url;
   if (!url) {

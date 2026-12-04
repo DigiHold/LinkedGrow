@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   PROXY_SELLER_BASE,
+  cardPaymentId,
   countryIdFor,
   orderBody,
   prolongBody,
@@ -85,4 +86,20 @@ test("the supplier's dates read as day, month, year", () => {
 
   assert.equal(supplierDate(undefined), null);
   assert.equal(supplierDate("soon"), null);
+});
+
+/**
+ * v2 identifies a payment method by an opaque string. The balance top up sent
+ * the v1 number 30 for "Visa / MasterCard", which v2 does not know, so the card
+ * method is found by its name in balance/payments/list (read live 2026-12-04).
+ */
+test("the card payment method is found by its name, not a fixed number", () => {
+  const methods = [
+    { id: "6a24888a25982c6c1c8c1dce", name: "PayPal" },
+    { id: "6a24888a25982c6c1c8c1dcf", name: "Visa / MasterCard" },
+    { id: "6ae0c1554fc5bb96d25c1c3f", name: "All cryptocurrencies" },
+  ];
+  assert.equal(cardPaymentId(methods), "6a24888a25982c6c1c8c1dcf");
+  assert.equal(cardPaymentId({ items: methods }), "6a24888a25982c6c1c8c1dcf");
+  assert.equal(cardPaymentId([{ id: "x", name: "PayPal" }]), null);
 });
