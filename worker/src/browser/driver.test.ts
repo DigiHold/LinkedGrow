@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { fingerprintFor } from "./fingerprint.ts";
+import { launchSize } from "./driver.ts";
 
 /**
  * A session that dies at the address check closes the browser it launched.
@@ -21,4 +23,38 @@ test("a session whose address cannot be read closes the browser it launched", ()
     /catch[\s\S]{0,500}?context\.close\(\)/,
     "a failed address lookup leaves the browser open"
   );
+});
+
+/**
+ * Only the sign in window changes size. Every agent, publish and insights
+ * session keeps the persona's emulated viewport and the window that matches
+ * it, exactly as before the window existed. The sign in window runs with no
+ * emulation at all, so the page follows its real window through every
+ * navigation of a sign in (a window sized by emulation snaps back on the next
+ * page) and its inner and outer sizes agree.
+ */
+test("agent sessions keep the persona's viewport and window", () => {
+  process.env.SCREEN_SIZE = "2560x1440";
+  const fp = fingerprintFor("acc-1", "FR", "Europe/Paris");
+  const size = launchSize(fp);
+  const expected = {
+    width: Math.min(fp.viewport.width, 2560),
+    height: Math.min(fp.viewport.height, 1440),
+  };
+  assert.deepEqual(size.viewport, expected);
+  assert.deepEqual(size.window, expected);
+});
+
+test("a sign in window session is not emulated and opens at the size it asks for", () => {
+  process.env.SCREEN_SIZE = "2560x1440";
+  const fp = fingerprintFor("acc-1", "FR", "Europe/Paris");
+  const size = launchSize(fp, { width: 1280, height: 900 });
+  assert.equal(size.viewport, null);
+  assert.deepEqual(size.window, { width: 1280, height: 900 });
+});
+
+test("a requested window is never larger than the display either", () => {
+  process.env.SCREEN_SIZE = "1024x768";
+  const fp = fingerprintFor("acc-1", "FR", "Europe/Paris");
+  assert.deepEqual(launchSize(fp, { width: 1280, height: 900 }).window, { width: 1024, height: 768 });
 });

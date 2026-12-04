@@ -57,6 +57,26 @@ export const WINDOW_EMAIL_MS = 60_000;
 export const WINDOW_EMAIL_RETRY_MS = 60 * 60 * 1000;
 
 /**
+ * The window a sign in window streams from.
+ *
+ * A laptop window, so the login page is readable in the dashboard: the window
+ * sessions otherwise open at the persona's full screen size, about 2500 pixels
+ * wide, and LinkedIn's login card then filled a sixth of the picture. Never
+ * wider or taller than the screen the persona reports, less a taskbar, because
+ * a window bigger than its own screen does not exist on a real machine. The
+ * screen itself is left alone.
+ */
+export function streamWindowSize(screen: { width: number; height: number }): {
+  width: number;
+  height: number;
+} {
+  return {
+    width: Math.min(1280, screen.width),
+    height: Math.min(900, screen.height - 40),
+  };
+}
+
+/**
  * Whether something on its own clock is due. A task that never ran (no last
  * time) is due at once.
  */

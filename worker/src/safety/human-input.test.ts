@@ -241,6 +241,17 @@ test("the browser window can never be larger than the display it opens on", () =
     !/--window-size=\$\{fp\.viewport/.test(driver),
     "the window is still sized straight from the fingerprint"
   );
-  assert.match(driver, /viewport: windowFor\(fp\)/, "the viewport is not bounded either");
+  assert.match(
+    driver,
+    /const size = windowFor\(fp\);\s*return \{ viewport: size, window: size \}/,
+    "the viewport is not bounded either"
+  );
+  // The sign in window asks for its own size, which is bounded the same way.
+  assert.match(
+    driver,
+    /if \(window\) \{[\s\S]{0,200}displaySize\(\)/,
+    "a requested window is not bounded by the display"
+  );
+  assert.match(driver, /viewport: size\.viewport/, "the launch does not use the bounded size");
   assert.match(driver, /SCREEN_SIZE/, "the display size is hardcoded rather than read from the unit");
 });

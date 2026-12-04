@@ -48,6 +48,31 @@ export const WINDOW_IDLE_SECONDS = 90;
  */
 export const WINDOW_QUIET_SECONDS = 20;
 
+/**
+ * Where a click on the picture lands on LinkedIn's page.
+ *
+ * Scaled to the frame's own size, which is the page's CSS pixels, and never to
+ * the picture's pixels: the picture can be shrunk by the screencast and is
+ * shown at whatever width the dialog has, while the worker clicks in the
+ * page's coordinates. Clamped inside the frame, so a click on the very edge is
+ * still accepted by parseWindowInput. Null while the picture has no size.
+ */
+export function framePoint(
+  click: { x: number; y: number },
+  shown: { left: number; top: number; width: number; height: number },
+  frame: { width: number; height: number }
+): { x: number; y: number } | null {
+  if (shown.width <= 0 || shown.height <= 0 || frame.width <= 0 || frame.height <= 0) {
+    return null;
+  }
+  const x = Math.floor(((click.x - shown.left) / shown.width) * frame.width);
+  const y = Math.floor(((click.y - shown.top) / shown.height) * frame.height);
+  return {
+    x: Math.min(Math.max(x, 0), frame.width - 1),
+    y: Math.min(Math.max(y, 0), frame.height - 1),
+  };
+}
+
 /** Whether the worker behind a live window was heard from recently enough. */
 export function isWindowAnswering(updatedAt: Date, now = new Date()): boolean {
   return now.getTime() - updatedAt.getTime() <= WINDOW_QUIET_SECONDS * 1000;

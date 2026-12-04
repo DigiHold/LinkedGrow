@@ -5,6 +5,7 @@ import {
   WINDOW_QUIET_SECONDS,
   WINDOW_KEYS,
   WINDOW_TTL_SECONDS,
+  framePoint,
   isWindowAnswering,
   loginMethodFor,
   parseWindowInput,
@@ -105,4 +106,27 @@ test("a window answers while its worker touched it in the last 20 seconds", () =
   assert.equal(isWindowAnswering(new Date("2026-12-04T10:00:10Z"), now), true);
   assert.equal(isWindowAnswering(new Date("2026-12-04T10:00:09Z"), now), false);
   assert.equal(isWindowAnswering(new Date("2026-12-04T09:00:00Z"), now), false);
+});
+
+/**
+ * A click on the picture lands on the same point of LinkedIn's page whatever
+ * size the dialog shows the picture at: the point is scaled to the frame's own
+ * size (the page's CSS pixels), never to the picture's pixels. A click on the
+ * very edge stays inside the frame, so the input route accepts it.
+ */
+test("a click on the picture maps to the same point of the page at any display size", () => {
+  const frame = { width: 1280, height: 757 };
+  // Desktop: the dialog shows the 1280 wide frame 1000 px wide.
+  const desktop = { left: 100, top: 50, width: 1000, height: (1000 * 757) / 1280 };
+  assert.deepEqual(framePoint({ x: 100 + 501, y: 50 + 201 }, desktop, frame), { x: 641, y: 257 });
+  // A phone shows it 343 px wide.
+  const phone = { left: 16, top: 120, width: 343, height: (343 * 757) / 1280 };
+  assert.deepEqual(framePoint({ x: 16 + 172, y: 120 + 60 }, phone, frame), { x: 641, y: 223 });
+  // Outside the picture, clamped to its last pixel and still accepted.
+  const edge = framePoint({ x: 5000, y: 5000 }, desktop, frame);
+  assert.deepEqual(edge, { x: 1279, y: 756 });
+  assert.notEqual(parseWindowInput({ kind: "click", ...edge }, frame), null);
+  assert.deepEqual(framePoint({ x: -40, y: -40 }, desktop, frame), { x: 0, y: 0 });
+  // A picture not laid out yet has no size to map from.
+  assert.equal(framePoint({ x: 10, y: 10 }, { left: 0, top: 0, width: 0, height: 0 }, frame), null);
 });

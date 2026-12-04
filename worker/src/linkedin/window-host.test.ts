@@ -8,6 +8,7 @@ import {
   isDue,
   isLinkedInHost,
   isSignedInUrl,
+  streamWindowSize,
   shouldWriteFrame,
 } from "./window-host.ts";
 
@@ -70,4 +71,17 @@ test("the window's clocks are the ones the review asked for", () => {
   assert.ok(WINDOW_SWEEP_MS >= 30_000 && WINDOW_SWEEP_MS <= 60_000);
   assert.equal(WINDOW_EMAIL_MS, 60_000);
   assert.equal(WINDOW_EMAIL_RETRY_MS, 60 * 60 * 1000);
+});
+
+/**
+ * The sign in window streams from a laptop sized window, so the login page is
+ * readable once the dashboard shows it. It is never taller or wider than the
+ * screen the persona reports, less a taskbar: a window bigger than its own
+ * screen does not exist on a real machine.
+ */
+test("a sign in window is a laptop window that fits the persona's screen", () => {
+  assert.deepEqual(streamWindowSize({ width: 2560, height: 1440 }), { width: 1280, height: 900 });
+  assert.deepEqual(streamWindowSize({ width: 1728, height: 1117 }), { width: 1280, height: 900 });
+  assert.deepEqual(streamWindowSize({ width: 1512, height: 982 }), { width: 1280, height: 900 });
+  assert.deepEqual(streamWindowSize({ width: 1536, height: 864 }), { width: 1280, height: 824 });
 });

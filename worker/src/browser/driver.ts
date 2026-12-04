@@ -100,6 +100,12 @@ export interface SessionTarget {
   linkedinAccountId: string;
   country: string;
   timezone: string;
+  /**
+   * Set by the sign in window only (linkedin/window-pass.ts): the window opens
+   * at this size and the page follows it, with no viewport emulation. Every
+   * other session leaves it unset and keeps the persona's viewport.
+   */
+  window?: { width: number; height: number };
 }
 
 export function sessionTargetFor(ctx: AgentContext): SessionTarget {
@@ -171,7 +177,7 @@ export async function openSession(
   // into a fresh sign-in that LinkedIn has to verify all over again.
   let context: Awaited<ReturnType<typeof chromium.launchPersistentContext>>;
   try {
-    context = await launchChrome(userDataDir, fp, proxy);
+    context = await launchChrome(userDataDir, fp, proxy, target.window);
   } catch (error) {
     log(`account ${target.linkedinAccountId}: Chrome did not start, trying once more`, {
       reason: error instanceof Error ? error.message.split("\n")[0] : String(error),
@@ -180,7 +186,7 @@ export async function openSession(
     for (const lock of ["SingletonLock", "SingletonSocket", "SingletonCookie"]) {
       rmSync(resolve(userDataDir, lock), { force: true });
     }
-    context = await launchChrome(userDataDir, fp, proxy);
+    context = await launchChrome(userDataDir, fp, proxy, target.window);
   }
 
 
@@ -262,12 +268,48 @@ export async function hasSessionCookie(
   return cookies.some((c) => c.name === cookieName && !!c.value);
 }
 
+/**
+ * The page and window sizes a session launches with.
+ *
+ * An ordinary session emulates the persona's viewport and opens a window of
+ * the same size, as it always has. The sign in window asks for its own window
+ * and gets no emulation at all, because the page has to follow that window
+ * through every navigation of a sign in: an emulated size is put back by the
+ * driver on the next page, and the window would jump back to full size in the
+ * middle of the person signing in. With no emulation the page's inner size is
+ * the real window less its toolbar, which is also what a real browser reports.
+ */
+export function launchSize(
+  fp: ReturnType<typeof fingerprintFor>,
+  window?: { width: number; height: number }
+): {
+  viewport: { width: number; height: number } | null;
+  window: { width: number; height: number };
+} {
+  if (window) {
+    // Bounded by the display like every other window: one larger than the X
+    // screen kills Chrome at launch (displaySize).
+    const screen = displaySize();
+    return {
+      viewport: null,
+      window: {
+        width: Math.min(window.width, screen.width),
+        height: Math.min(window.height, screen.height),
+      },
+    };
+  }
+  const size = windowFor(fp);
+  return { viewport: size, window: size };
+}
+
 /** One attempt at starting Chrome for this account, exactly as configured. */
 function launchChrome(
   userDataDir: string,
   fp: ReturnType<typeof fingerprintFor>,
-  proxy: ProxyAllocation | null
+  proxy: ProxyAllocation | null,
+  window?: { width: number; height: number }
 ) {
+  const size = launchSize(fp, window);
   // Google Chrome ships for amd64 only. An arm64 host points CHROME_PATH at a
   // Chromium binary instead; nothing else about the launch changes, and the
   // fingerprint keeps reporting a Chrome user agent.
@@ -276,7 +318,7 @@ function launchChrome(
     ...(chromePath ? { executablePath: chromePath } : { channel: "chrome" }),
     // Headful under a virtual display. Section 8a layer 2.
     headless: false,
-    viewport: windowFor(fp),
+    viewport: size.viewport,
     userAgent: fp.userAgent,
     locale: fp.locale,
     timezoneId: fp.timezone,
@@ -290,7 +332,7 @@ function launchChrome(
         }
       : {}),
     args: [
-      `--window-size=${windowFor(fp).width},${windowFor(fp).height}`,
+      `--window-size=${size.window.width},${size.window.height}`,
       // WebRTC would announce the real address regardless of the proxy, and
       // IPv6 would route around it entirely. Both are the classic leak.
       "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",

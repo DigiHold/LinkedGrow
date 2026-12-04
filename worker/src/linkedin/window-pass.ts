@@ -1,8 +1,8 @@
-import type { BrowserContext, Page } from "patchright";
+import type { BrowserContext, CDPSession, Page } from "patchright";
 import { db } from "../db.ts";
 import { log, logError } from "../logger.ts";
 import { closeSession, isSignedIn, openSession, type ProxyAllocation } from "../browser/driver.ts";
-import { timezoneForCountry } from "../browser/fingerprint.ts";
+import { fingerprintFor, timezoneForCountry } from "../browser/fingerprint.ts";
 import { allocationFor, isProduction } from "../proxy/allocation.ts";
 import { NoSlotError, takeSlot, type SlotLease } from "../safety/slots.ts";
 import { EDITION } from "../edition.ts";
@@ -22,6 +22,7 @@ import {
   isLinkedInHost,
   isSignedInUrl,
   shouldWriteFrame,
+  streamWindowSize,
 } from "./window-host.ts";
 
 /**
@@ -391,6 +392,30 @@ function fence(context: BrowserContext, page: Page): void {
   });
 }
 
+/**
+ * Puts the streamed Chrome's window at the size the session asked for.
+ *
+ * The launch already asks for it, but a profile that has run agent sessions
+ * remembers its last window, maximised or full size, and Chrome may restore
+ * that instead. So the window is set through Chrome's own window control
+ * before anything is streamed: out of a maximised or full screen state first,
+ * which Chrome requires before it accepts a size, then the size. The page has
+ * no viewport emulation in this session, so it follows.
+ */
+async function fitWindow(
+  cdp: CDPSession,
+  size: { width: number; height: number }
+): Promise<void> {
+  const { windowId, bounds } = await cdp.send("Browser.getWindowForTarget");
+  if (bounds.windowState && bounds.windowState !== "normal") {
+    await cdp.send("Browser.setWindowBounds", { windowId, bounds: { windowState: "normal" } });
+  }
+  await cdp.send("Browser.setWindowBounds", {
+    windowId,
+    bounds: { width: size.width, height: size.height },
+  });
+}
+
 async function runWindow(
   window: WaitingWindow,
   address: ProxyAllocation | null,
@@ -400,16 +425,18 @@ async function runWindow(
   let session: Awaited<ReturnType<typeof openSession>> | null = null;
   try {
     await setMessage(window.id, "Opening LinkedIn on your account's own address.");
+    const timezone = timezoneForCountry(window.country);
+    // A laptop window on the persona's own screen, so the page is readable in
+    // the dashboard. Only this session changes size (driver.ts, launchSize).
+    const size = streamWindowSize(fingerprintFor(window.accountId, window.country, timezone).screen);
     session = await openSession(
-      {
-        linkedinAccountId: window.accountId,
-        country: window.country,
-        timezone: timezoneForCountry(window.country),
-      },
+      { linkedinAccountId: window.accountId, country: window.country, timezone, window: size },
       address
     );
     const { context, page } = session;
     fence(context, page);
+    const cdp = await context.newCDPSession(page);
+    await fitWindow(cdp, size);
     await page.goto(LOGIN_URL, { waitUntil: "domcontentloaded" });
 
     // A profile that still holds a good session lands on the feed straight
@@ -424,7 +451,6 @@ async function runWindow(
     const pending: { frame: Frame | null } = { frame: null };
     let lastWrite = 0;
     let lastBeat = Date.now();
-    const cdp = await context.newCDPSession(page);
     cdp.on("Page.screencastFrame", (event) => {
       pending.frame = {
         data: event.data,

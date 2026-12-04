@@ -21,7 +21,8 @@ import {
 } from "@/components/ui/select";
 
 import { PROXY_COUNTRIES } from "@/lib/proxy-countries";
-import { WINDOW_KEYS } from "@/lib/remote-login";
+import { WINDOW_KEYS, framePoint } from "@/lib/remote-login";
+import { cn } from "@/lib/utils";
 
 /**
  * The remote login window, the dashboard's half.
@@ -162,15 +163,14 @@ export function RemoteLoginWindow({
 
   const click = (event: React.MouseEvent<HTMLImageElement>) => {
     if (!state?.width || !state?.height) return;
-    const rect = event.currentTarget.getBoundingClientRect();
-    const x = Math.floor(((event.clientX - rect.left) / rect.width) * state.width);
-    const y = Math.floor(((event.clientY - rect.top) / rect.height) * state.height);
+    const point = framePoint(
+      { x: event.clientX, y: event.clientY },
+      event.currentTarget.getBoundingClientRect(),
+      { width: state.width, height: state.height }
+    );
+    if (!point) return;
     flush();
-    send({
-      kind: "click",
-      x: Math.min(Math.max(x, 0), state.width - 1),
-      y: Math.min(Math.max(y, 0), state.height - 1),
-    });
+    send({ kind: "click", x: point.x, y: point.y });
     keyboard.current?.focus({ preventScroll: true });
   };
 
@@ -413,7 +413,13 @@ export function WindowLoginDialog({
   return (
     <Dialog onOpenChange={close} open={open}>
       <DialogContent
-        className="max-h-[90vh] overflow-y-auto rounded-2xl sm:max-w-3xl"
+        // Wide while a window is showing, so LinkedIn's 1280 pixel page is
+        // shown about 1000 pixels wide or more on a desktop and stays
+        // readable. The country step before it keeps the narrow dialog.
+        className={cn(
+          "max-h-[90vh] overflow-y-auto rounded-2xl sm:max-w-3xl",
+          accountId && "lg:max-w-6xl"
+        )}
         // Escape is LinkedIn's while a window is showing (RemoteLoginWindow
         // sends it there). Closing the dialog would cancel the sign in.
         onEscapeKeyDown={(event) => {
