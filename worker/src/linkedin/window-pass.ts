@@ -1,0 +1,460 @@
+import type { BrowserContext, Page } from "patchright";
+import { db } from "../db.ts";
+import { log, logError } from "../logger.ts";
+import { closeSession, isSignedIn, openSession, type ProxyAllocation } from "../browser/driver.ts";
+import { timezoneForCountry } from "../browser/fingerprint.ts";
+import { allocationFor, isProduction } from "../proxy/allocation.ts";
+import { NoSlotError, takeSlot, type SlotLease } from "../safety/slots.ts";
+import { EDITION } from "../edition.ts";
+import { sendCloudMail } from "../cloud-mail.ts";
+import { ensureProfileCaptured } from "./profile.ts";
+import {
+  WINDOW_IDLE_SECONDS,
+  WINDOW_KEYS,
+  WINDOW_SIGNED_OUT_REASON,
+  isLinkedInHost,
+  isSignedInUrl,
+  shouldWriteFrame,
+} from "./window-host.ts";
+
+/**
+ * The remote login window, the worker's half.
+ *
+ * An AppSumo workspace connects a LinkedIn account without giving us its
+ * password (src/lib/remote-login.ts in the app). The worker opens Chrome on
+ * that account's dedicated address, exactly as it would to sign in itself,
+ * goes to LinkedIn's login page and streams it: Chrome's own screencast writes
+ * the newest picture of the page into `remote_logins`, the dashboard polls it,
+ * and whatever the owner clicks or types comes back through
+ * `remote_login_inputs` and is replayed here. When LinkedIn lets them in, the
+ * profile is read, the account turns active and the window closes.
+ *
+ * The owner signs in. We never see the password as a password: it travels as
+ * the characters of a text input, is replayed into LinkedIn's own field, and
+ * the row that carried it is deleted in the same poll. Nothing here logs input.
+ *
+ * Each window runs on its own, in the background, because a person takes
+ * minutes to sign in and the loop that found the window must keep finding the
+ * next one.
+ */
+
+const LOGIN_URL = "https://www.linkedin.com/login";
+const INPUT_POLL_MS = 150;
+const SCREENCAST = { format: "jpeg", quality: 55, maxWidth: 1280, maxHeight: 900 } as const;
+
+/** Windows running in this process, by LinkedIn account. */
+const running = new Set<string>();
+
+interface WaitingWindow {
+  id: string;
+  accountId: string;
+  country: string;
+}
+
+interface Frame {
+  data: string;
+  width: number;
+  height: number;
+}
+
+type InputRow = { id: number; kind: string; x: number | null; y: number | null; text: string | null };
+
+function nowSeconds(): number {
+  return Math.floor(Date.now() / 1000);
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * No window survives a restart: the Chrome that streamed it is gone. Run once
+ * when the loop starts, so a person staring at a frozen picture is told to
+ * open the window again instead of typing into nothing.
+ */
+export async function closeOrphanedWindows(): Promise<void> {
+  await db().batch(
+    [
+      {
+        sql: `UPDATE remote_logins
+                 SET status = 'failed', frame = NULL, updated_at = ?,
+                     message = 'LinkedGrow restarted while this window was open. Open it again to sign in.'
+               WHERE status = 'live'`,
+        args: [nowSeconds()],
+      },
+      {
+        sql: `DELETE FROM remote_login_inputs
+               WHERE login_id NOT IN (SELECT id FROM remote_logins WHERE status IN ('waiting', 'live'))`,
+        args: [],
+      },
+    ],
+    "write"
+  );
+}
+
+/**
+ * Windows that reached their end without the worker closing them, a waiting
+ * one whose address never came for instance, and the inputs nobody will ever
+ * replay.
+ */
+async function sweep(): Promise<void> {
+  const now = nowSeconds();
+  await db().batch(
+    [
+      {
+        sql: `UPDATE remote_logins
+                 SET status = 'expired', frame = NULL, updated_at = ?,
+                     message = 'This window closed after 15 minutes. Open it again to sign in.'
+               WHERE status IN ('waiting', 'live') AND expires_at <= ?`,
+        args: [now, now],
+      },
+      {
+        sql: `DELETE FROM remote_login_inputs
+               WHERE login_id NOT IN (SELECT id FROM remote_logins WHERE status IN ('waiting', 'live'))`,
+        args: [],
+      },
+    ],
+    "write"
+  );
+}
+
+async function loadWaiting(): Promise<WaitingWindow[]> {
+  // Joined on the workspace as well as the id, so a row can only ever drive
+  // the account it was opened for.
+  const { rows } = await db().execute({
+    sql: `SELECT rl.id, rl.linkedin_account_id, la.country
+            FROM remote_logins rl
+            JOIN linkedin_accounts la
+              ON la.id = rl.linkedin_account_id AND la.workspace_id = rl.workspace_id
+           WHERE rl.status = 'waiting' AND rl.expires_at > ?
+           ORDER BY rl.created_at
+           LIMIT 5`,
+    args: [nowSeconds()],
+  });
+  return rows.map((r) => ({
+    id: String(r.id),
+    accountId: String(r.linkedin_account_id),
+    country: String(r.country),
+  }));
+}
+
+async function setMessage(loginId: string, message: string): Promise<void> {
+  await db().execute({
+    sql: `UPDATE remote_logins SET message = ?, updated_at = ?
+           WHERE id = ? AND status = 'waiting' AND COALESCE(message, '') != ?`,
+    args: [message, nowSeconds(), loginId, message],
+  });
+}
+
+/** Ends a window, unless the dashboard already ended it (a cancel). */
+async function finish(
+  loginId: string,
+  status: "done" | "failed" | "expired",
+  message: string
+): Promise<void> {
+  await db().batch(
+    [
+      {
+        sql: `UPDATE remote_logins SET status = ?, message = ?, frame = NULL, updated_at = ?
+               WHERE id = ? AND status IN ('waiting', 'live')`,
+        args: [status, message, nowSeconds(), loginId],
+      },
+      { sql: `DELETE FROM remote_login_inputs WHERE login_id = ?`, args: [loginId] },
+    ],
+    "write"
+  );
+}
+
+async function writeFrame(loginId: string, frame: Frame): Promise<void> {
+  await db().execute({
+    sql: `UPDATE remote_logins
+             SET frame = ?, frame_seq = frame_seq + 1, frame_width = ?, frame_height = ?,
+                 status = 'live', message = NULL, updated_at = ?
+           WHERE id = ? AND status IN ('waiting', 'live')`,
+    args: [frame.data, frame.width, frame.height, nowSeconds(), loginId],
+  });
+}
+
+/** What the dashboard says about this window right now. */
+async function readState(
+  loginId: string
+): Promise<{ status: string; expiresAt: number; lastSeenAt: number } | null> {
+  const { rows } = await db().execute({
+    sql: `SELECT status, expires_at, COALESCE(last_seen_at, created_at) AS seen
+            FROM remote_logins WHERE id = ? LIMIT 1`,
+    args: [loginId],
+  });
+  const row = rows[0];
+  if (!row) return null;
+  return {
+    status: String(row.status),
+    expiresAt: Number(row.expires_at),
+    lastSeenAt: Number(row.seen),
+  };
+}
+
+/**
+ * Replays what the owner did, oldest first, then deletes it.
+ *
+ * The page coordinates were checked against the frame by the app. The key is
+ * checked again here, because a key the form does not need is a way to drive
+ * the browser and this is the last place to refuse it.
+ */
+async function replayInputs(loginId: string, page: Page): Promise<void> {
+  const { rows } = await db().execute({
+    sql: `SELECT id, kind, x, y, text FROM remote_login_inputs
+           WHERE login_id = ? ORDER BY id LIMIT 50`,
+    args: [loginId],
+  });
+  if (!rows.length) return;
+  const inputs: InputRow[] = rows.map((r) => ({
+    id: Number(r.id),
+    kind: String(r.kind),
+    x: r.x === null ? null : Number(r.x),
+    y: r.y === null ? null : Number(r.y),
+    text: r.text === null ? null : String(r.text),
+  }));
+  const lastId = inputs[inputs.length - 1]?.id ?? 0;
+
+  try {
+    for (const input of inputs) {
+      if (input.kind === "click" && input.x !== null && input.y !== null) {
+        await page.mouse.click(input.x, input.y);
+      } else if (input.kind === "text" && input.text) {
+        await page.keyboard.type(input.text, { delay: 30 });
+      } else if (input.kind === "key" && input.text && WINDOW_KEYS.includes(input.text)) {
+        await page.keyboard.press(input.text);
+      } else if (input.kind === "scroll" && input.y !== null) {
+        await page.mouse.wheel(0, input.y);
+      }
+    }
+  } finally {
+    // Deleted whether or not every one applied: a row carrying a password must
+    // not outlive the poll that read it.
+    await db().execute({
+      sql: `DELETE FROM remote_login_inputs WHERE login_id = ? AND id <= ?`,
+      args: [loginId, lastId],
+    });
+  }
+}
+
+/** LinkedIn let them in: the account is theirs to use from now on. */
+async function signedIn(loginId: string, accountId: string, page: Page): Promise<void> {
+  const now = nowSeconds();
+  await db().execute({
+    sql: `UPDATE linkedin_accounts
+             SET status = 'active', status_reason = NULL, challenge_state = 'none',
+                 challenge_kind = NULL, challenge_asked_at = NULL, challenge_notified_at = NULL,
+                 sign_in_attempts = 0, last_check_at = ?, updated_at = ?
+           WHERE id = ?`,
+    args: [now, now, accountId],
+  });
+  await finish(loginId, "done", "Signed in. Your LinkedIn account is connected.");
+  // After the window is marked done, so the person is told at once; the name
+  // and the picture follow a few seconds later.
+  await ensureProfileCaptured(page, accountId);
+  log("account signed in through the window", { accountId });
+}
+
+/**
+ * Keeps the streamed Chrome on LinkedIn. A link that leads elsewhere is sent
+ * back to the login page, and a popup is closed before it loads anything.
+ */
+function fence(context: BrowserContext, page: Page): void {
+  context.on("page", (other) => {
+    if (other !== page) other.close().catch(() => {});
+  });
+  page.on("framenavigated", (frame) => {
+    if (frame !== page.mainFrame()) return;
+    const url = frame.url();
+    if (/^https?:/.test(url) && !isLinkedInHost(url)) {
+      page.goto(LOGIN_URL, { waitUntil: "domcontentloaded" }).catch(() => {});
+    }
+  });
+}
+
+async function runWindow(
+  window: WaitingWindow,
+  address: ProxyAllocation | null,
+  lease: SlotLease,
+  stopping: () => boolean
+): Promise<void> {
+  let session: Awaited<ReturnType<typeof openSession>> | null = null;
+  try {
+    await setMessage(window.id, "Opening LinkedIn on your account's own address.");
+    session = await openSession(
+      {
+        linkedinAccountId: window.accountId,
+        country: window.country,
+        timezone: timezoneForCountry(window.country),
+      },
+      address
+    );
+    const { context, page } = session;
+    fence(context, page);
+    await page.goto(LOGIN_URL, { waitUntil: "domcontentloaded" });
+
+    // A profile that still holds a good session lands on the feed straight
+    // away, and there is nothing for the person to do.
+    if ((await isSignedIn(context)) && isSignedInUrl(page.url())) {
+      await signedIn(window.id, window.accountId, page);
+      return;
+    }
+
+    // Held in an object because the screencast callback writes it and the loop
+    // below reads it, which a plain variable hides from the type checker.
+    const pending: { frame: Frame | null } = { frame: null };
+    let lastWrite = 0;
+    const cdp = await context.newCDPSession(page);
+    cdp.on("Page.screencastFrame", (event) => {
+      pending.frame = {
+        data: event.data,
+        width: Math.round(event.metadata.deviceWidth ?? 0),
+        height: Math.round(event.metadata.deviceHeight ?? 0),
+      };
+      cdp.send("Page.screencastFrameAck", { sessionId: event.sessionId }).catch(() => {});
+    });
+    await cdp.send("Page.startScreencast", SCREENCAST);
+
+    try {
+      for (;;) {
+        if (stopping()) {
+          await finish(
+            window.id,
+            "failed",
+            "LinkedGrow is restarting. Open the window again in a minute."
+          );
+          return;
+        }
+        const state = await readState(window.id);
+        // Cancelled from the dashboard, or ended by the sweep.
+        if (!state || (state.status !== "waiting" && state.status !== "live")) return;
+
+        const now = nowSeconds();
+        if (state.expiresAt <= now) {
+          await finish(
+            window.id,
+            "expired",
+            "This window closed after 15 minutes. Open it again to sign in."
+          );
+          return;
+        }
+        if (state.status === "live" && now - state.lastSeenAt > WINDOW_IDLE_SECONDS) {
+          await finish(
+            window.id,
+            "expired",
+            "This window closed because the page showing it was closed. Open it again to sign in."
+          );
+          return;
+        }
+
+        const frame = pending.frame;
+        if (frame && frame.width > 0 && frame.height > 0 && shouldWriteFrame(lastWrite, Date.now())) {
+          pending.frame = null;
+          lastWrite = Date.now();
+          await writeFrame(window.id, frame);
+        }
+
+        await replayInputs(window.id, page);
+
+        if ((await isSignedIn(context)) && isSignedInUrl(page.url())) {
+          await signedIn(window.id, window.accountId, page);
+          return;
+        }
+        await sleep(INPUT_POLL_MS);
+      }
+    } finally {
+      await cdp.send("Page.stopScreencast").catch(() => {});
+    }
+  } catch (error) {
+    logError("sign in window failed", error, { accountId: window.accountId });
+    await finish(
+      window.id,
+      "failed",
+      "The window stopped before you could sign in. Open it again to try once more."
+    ).catch(() => {});
+  } finally {
+    if (session) await closeSession(session);
+    lease.release();
+    running.delete(window.accountId);
+  }
+}
+
+/**
+ * A window account LinkedIn signed out, emailed to its owner once.
+ *
+ * It cannot sign itself back in, there is no password, so somebody has to
+ * know. `challenge_notified_at` is cleared whenever the account signs out
+ * (requestReSignIn in db.ts) and set here once the email has gone, so each
+ * sign out sends one email and no more.
+ */
+async function emailSignedOutOwners(): Promise<void> {
+  if (EDITION !== "cloud") return;
+  const { rows } = await db().execute({
+    sql: `SELECT la.id, u.email
+            FROM linkedin_accounts la
+            JOIN users u ON u.id = la.workspace_id
+           WHERE la.login_method = 'window'
+             AND la.status = 'pending'
+             AND la.status_reason = ?
+             AND la.challenge_notified_at IS NULL
+           LIMIT 10`,
+    args: [WINDOW_SIGNED_OUT_REASON],
+  });
+  for (const row of rows) {
+    const accountId = String(row.id);
+    const email = String(row.email ?? "");
+    if (!email) continue;
+    try {
+      await sendCloudMail({
+        fromName: "LinkedGrow",
+        to: email,
+        subject: "Sign in to LinkedIn again to keep LinkedGrow running",
+        html: `<p>Hi,</p>
+<p>LinkedIn ended the session of one of your connected accounts, so its agents and its scheduled posts are waiting until you sign in again.</p>
+<p>Open <a href="https://linkedgrow.ai/dashboard/settings/linkedin-accounts">Settings, LinkedIn accounts</a> and press Sign in again. You sign in on LinkedIn's own page, and LinkedGrow never sees or stores your password.</p>
+<p>Nicolas<br>LinkedGrow</p>`,
+      });
+      await db().execute({
+        sql: `UPDATE linkedin_accounts SET challenge_notified_at = ? WHERE id = ?`,
+        args: [nowSeconds(), accountId],
+      });
+    } catch (error) {
+      logError("could not email a signed out window account", error, { accountId });
+    }
+  }
+}
+
+/**
+ * One pass: tidy up, then start every waiting window whose address is ready.
+ *
+ * The window itself runs in the background, so a person taking five minutes
+ * to find their phone for LinkedIn's code holds no other window back.
+ */
+export async function windowPass(stopping: () => boolean): Promise<void> {
+  await sweep();
+  await emailSignedOutOwners();
+
+  for (const window of await loadWaiting()) {
+    if (running.has(window.accountId)) continue;
+
+    const address = await allocationFor(window.accountId);
+    if (!address && isProduction()) {
+      // Never from the server's own address: LinkedIn would learn a location
+      // the account will never use again.
+      await setMessage(window.id, "Preparing your account's own address. This takes about a minute.");
+      continue;
+    }
+
+    let lease: SlotLease;
+    try {
+      lease = takeSlot(window.accountId);
+    } catch (error) {
+      if (error instanceof NoSlotError) continue;
+      throw error;
+    }
+    running.add(window.accountId);
+    log("opening a sign in window", { accountId: window.accountId });
+    void runWindow(window, address, lease, stopping);
+  }
+}

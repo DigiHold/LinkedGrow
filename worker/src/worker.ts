@@ -20,6 +20,7 @@ import { reapLeakedChromes } from "./safety/reaper.ts";
 import { allocationFor, isProduction } from "./proxy/allocation.ts";
 import { fulfilPendingAllocations } from "./proxy/fulfil.ts";
 import { connectPass } from "./linkedin/connect-pass.ts";
+import { closeOrphanedWindows, windowPass } from "./linkedin/window-pass.ts";
 import { publishPass } from "./publish/pass.ts";
 import { firstCommentPass } from "./publish/comments.ts";
 import { publishingIsWaiting } from "./publish/store.ts";
@@ -624,6 +625,32 @@ async function connectLoop(): Promise<void> {
 }
 
 /**
+ * The remote login window: an owner signing in on LinkedIn's own page,
+ * streamed from Chrome on their account's address (window-pass.ts).
+ *
+ * Its own loop rather than a step of the connect loop, because a sign in by
+ * password holds that loop for a minute or two and a person who just pressed
+ * Connect is staring at a window that has to open now. Each window then runs
+ * in the background, so this loop is only ever a few queries long.
+ */
+const WINDOW_INTERVAL_MS = 2 * 1000;
+
+async function windowLoop(): Promise<void> {
+  await closeOrphanedWindows().catch((error: unknown) => {
+    logError("could not close the windows left by the last run", error);
+  });
+  for (;;) {
+    if (shuttingDown()) return;
+    try {
+      await windowPass(shuttingDown);
+    } catch (error) {
+      logError("sign in window pass failed", error);
+    }
+    await sleep(WINDOW_INTERVAL_MS);
+  }
+}
+
+/**
  * Reading back how the published posts are doing, so the analytics page is
  * true. The slowest of the three: nothing here is urgent, and an account with
  * no recent posts never opens a browser for it.
@@ -685,7 +712,7 @@ async function main(): Promise<void> {
   // No loop ever returns, and none may take the others down: a thrown error
   // inside one is already handled per pass, and Promise.all here only keeps the
   // process alive.
-  await Promise.all([agentLoop(), connectLoop(), publishLoop(), insightsLoop(), commentLoop(), cronLoop(sleep, shuttingDown)]);
+  await Promise.all([agentLoop(), connectLoop(), windowLoop(), publishLoop(), insightsLoop(), commentLoop(), cronLoop(sleep, shuttingDown)]);
 }
 
 if (import.meta.filename === process.argv[1]) {

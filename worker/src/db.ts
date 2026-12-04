@@ -6,6 +6,7 @@ import { timezoneForCountry } from "./browser/fingerprint.ts";
 import { firstNameOf } from "./names.ts";
 import { minimumScore } from "./linkedin/competitor.ts";
 import { EDITION, type Edition } from "./edition.ts";
+import { WINDOW_SIGNED_OUT_REASON } from "./linkedin/window-host.ts";
 import { countryName, normaliseCountries } from "../../shared/countries.ts";
 
 /**
@@ -895,12 +896,17 @@ export async function requestSignIn(ctx: AgentContext, reason: string) {
  */
 export async function requestReSignIn(accountId: string, reason: string) {
   const now = Math.floor(Date.now() / 1000);
+  // A window account has no password, so the connect pass skips it and its
+  // owner signs in again through the window. The sentence says so, and the
+  // window loop emails the owner once because of it (window-pass.ts).
   const result = await db().execute({
     sql: `UPDATE linkedin_accounts
-             SET status = 'pending', status_reason = ?, sign_in_attempts = 0,
+             SET status = 'pending',
+                 status_reason = CASE WHEN login_method = 'window' THEN ? ELSE ? END,
+                 sign_in_attempts = 0,
                  last_check_at = NULL, challenge_notified_at = NULL, updated_at = ?
            WHERE id = ? AND status = 'active' AND challenge_state = 'none'`,
-    args: [reason, now, accountId],
+    args: [WINDOW_SIGNED_OUT_REASON, reason, now, accountId],
   });
   return Number(result.rowsAffected ?? 0) === 1;
 }

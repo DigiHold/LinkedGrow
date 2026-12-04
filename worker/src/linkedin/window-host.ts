@@ -1,7 +1,36 @@
 /**
  * Pure helpers for the remote login window (window-pass.ts), kept apart so
  * they are tested without a browser.
+ *
+ * The constants mirror src/lib/remote-login.ts in the app, which the worker
+ * cannot import. Change one and change the other.
  */
+
+/** A live window survives this long once the dashboard stops watching it. */
+export const WINDOW_IDLE_SECONDS = 90;
+
+/** The keys a login form needs, checked again here before any is pressed. */
+export const WINDOW_KEYS: readonly string[] = [
+  "Enter",
+  "Tab",
+  "Backspace",
+  "Delete",
+  "Escape",
+  "ArrowLeft",
+  "ArrowRight",
+  "ArrowUp",
+  "ArrowDown",
+];
+
+/**
+ * What a window account says once LinkedIn ends its session.
+ *
+ * A password account signs back in on its own. A window account has no
+ * password to sign in with, so it waits for its owner, and the sentence is
+ * also how the window loop recognises an account to email about.
+ */
+export const WINDOW_SIGNED_OUT_REASON =
+  "LinkedIn ended the session. Sign in again from Settings, LinkedIn accounts.";
 
 /**
  * Whether a page may stay on this address.

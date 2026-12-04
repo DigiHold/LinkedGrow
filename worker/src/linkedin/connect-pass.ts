@@ -140,12 +140,16 @@ async function loadWaiting(): Promise<Waiting[]> {
   //                                needs the customer, not another attempt
   //   sign_in_attempts             the ceiling above
   //   last_check_at + backoff      space between tries, growing each time
+  //
+  // And never a window account: it has no password to sign in with, its owner
+  // signs in through the remote login window (window-pass.ts).
   const now = Math.floor(Date.now() / 1000);
   const { rows } = await db().execute({
     sql: `SELECT id, workspace_id, email, password_encrypted, totp_secret_encrypted,
                  country, sign_in_attempts
             FROM linkedin_accounts
            WHERE status = 'pending'
+             AND COALESCE(login_method, 'password') = 'password'
              AND challenge_state = 'none'
              AND sign_in_attempts < ?
              AND (last_check_at IS NULL

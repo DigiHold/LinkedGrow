@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createClient } from "@libsql/client";
 import { setDbForTests, db, requestReSignIn } from "./db.ts";
+import { WINDOW_SIGNED_OUT_REASON } from "./linkedin/window-host.ts";
 
 /**
  * The deadlock that cost a content-only customer every post he scheduled.
@@ -30,6 +31,7 @@ async function freshDb(): Promise<void> {
        sign_in_attempts INTEGER NOT NULL DEFAULT 0,
        last_check_at INTEGER,
        challenge_notified_at INTEGER,
+       login_method TEXT NOT NULL DEFAULT 'password',
        updated_at INTEGER NOT NULL DEFAULT 0)`,
   ]);
 }
@@ -121,4 +123,25 @@ test("an account LinkedIn has restricted is not dragged back into retrying", asy
 
   assert.equal(asked, false);
   assert.equal((await read("acc-1")).status, "restricted");
+});
+
+/**
+ * A window account has no password, so the connect pass must leave it alone
+ * and its owner must be told to sign in again. The sentence carries both: the
+ * dashboard shows it, and the window loop emails the owner because of it.
+ */
+test("a window account signed out waits for its owner with the sign in again sentence", async () => {
+  await freshDb();
+  await addAccount("window-1");
+  await db().execute(`UPDATE linkedin_accounts SET login_method = 'window' WHERE id = 'window-1'`);
+  await addAccount("password-1");
+
+  assert.equal(await requestReSignIn("window-1", "The session ended."), true);
+  assert.equal(await requestReSignIn("password-1", "The session ended."), true);
+
+  const win = await read("window-1");
+  assert.equal(win.status, "pending");
+  assert.equal(win.status_reason, WINDOW_SIGNED_OUT_REASON);
+  const pwd = await read("password-1");
+  assert.equal(pwd.status_reason, "The session ended.");
 });
