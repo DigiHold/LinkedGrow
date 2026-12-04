@@ -33,7 +33,7 @@ import {
 
 import { PROXY_COUNTRIES, countryName } from "@/lib/proxy-countries";
 import { isCloud } from "@/lib/edition";
-import { ADDRESS_CREDIT_PACKS, EXTRA_AGENT_PRICE, isUnlimitedQuota, UPGRADE_PATH } from "@/lib/plans";
+import { ACCOUNT_CREDIT_PACKS, ADDRESS_CREDIT_PACKS, EXTRA_AGENT_PRICE, isUnlimitedQuota, UPGRADE_PATH } from "@/lib/plans";
 import { cn } from "@/lib/utils";
 import { ChallengePrompt } from "./challenge-prompt";
 
@@ -150,6 +150,9 @@ export function useLinkedInAccounts() {
   /* A lifetime licence pays for its dedicated address with credits rather
      than by plan, so the panel offers credits to it instead of a trial. */
   const [lifetime, setLifetime] = useState(false);
+  /* An AppSumo licence pays for each month of a connected account, agent
+     included, with the same credits. */
+  const [appsumo, setAppsumo] = useState(false);
   const [addressCredits, setAddressCredits] = useState(0);
 
   const load = useCallback(async () => {
@@ -163,6 +166,7 @@ export function useLinkedInAccounts() {
       setAccounts(data.accounts ?? []);
       setSubscribed(data.subscribed !== false);
       setLifetime(data.lifetime === true);
+      setAppsumo(data.appsumo === true);
       setAddressCredits(Number(data.addressCredits ?? 0));
       if (agentsRes.ok) {
         const agentData = await agentsRes.json();
@@ -187,6 +191,7 @@ export function useLinkedInAccounts() {
     extraAgents,
     billingInterval,
     lifetime,
+    appsumo,
     addressCredits,
     error,
     reload: load,
@@ -248,12 +253,14 @@ export function LinkedInAccountsPanel({
     extraAgents,
     billingInterval,
     lifetime,
+    appsumo,
     addressCredits,
     error,
     reload,
   } = useLinkedInAccounts();
-  /** Cloud only: a lifetime licence buys months of address, never a plan trial. */
-  const paysByCredit = isCloud() && lifetime;
+  /** Cloud only: a licence buys months with credits, never a plan trial. */
+  const paysByCredit = isCloud() && (lifetime || appsumo);
+  const creditPacks = appsumo ? ACCOUNT_CREDIT_PACKS : ADDRESS_CREDIT_PACKS;
   const [buyingMonths, setBuyingMonths] = useState<number | null>(null);
   const [buyError, setBuyError] = useState<string | null>(null);
   const buyCredits = async (months: number) => {
@@ -540,25 +547,39 @@ export function LinkedInAccountsPanel({
       {paysByCredit && (
         <div className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-white/10 dark:bg-white/[0.03]">
           <h3 className="text-[15px] font-semibold text-slate-900 dark:text-white">
-            A dedicated address for your LinkedIn account
+            {appsumo ? "Account credits" : "A dedicated address for your LinkedIn account"}
           </h3>
           <p className="mt-2 text-[13.5px] leading-relaxed text-slate-600 dark:text-slate-400">
             LinkedIn watches where an account signs in from, and an account that keeps showing up
             from new places can get flagged or restricted. LinkedGrow keeps yours on one fixed
             address in your country, so LinkedIn always sees it in the same place.
           </p>
-          <p className="mt-2 text-[13.5px] leading-relaxed text-slate-600 dark:text-slate-400">
-            Your lifetime licence covers the writing tools. This address is the one thing that
-            costs us money every month, so it runs on credits, and 1 credit keeps 1 LinkedIn
-            account connected for 1 month. We email you before your last month ends.
-          </p>
+          {appsumo ? (
+            <p className="mt-2 text-[13.5px] leading-relaxed text-slate-600 dark:text-slate-400">
+              Your AppSumo licence is yours for life. A connected LinkedIn account is the one thing
+              that costs us money every month (its address, the agent working it and the AI behind
+              that agent), so it runs on credits, and 1 credit keeps 1 LinkedIn account connected
+              for 1 month with its agent. Every code you redeemed came with 1 credit, nothing is
+              ever charged automatically, and we email you before your last month ends.
+            </p>
+          ) : (
+            <p className="mt-2 text-[13.5px] leading-relaxed text-slate-600 dark:text-slate-400">
+              Your lifetime licence covers the writing tools. This address is the one thing that
+              costs us money every month, so it runs on credits, and 1 credit keeps 1 LinkedIn
+              account connected for 1 month. We email you before your last month ends.
+            </p>
+          )}
           <p className="mt-3 text-[13.5px] font-medium text-slate-900 dark:text-white">
-            {addressCredits > 0
-              ? `You have ${addressCredits} month${addressCredits === 1 ? "" : "s"} of address left.`
-              : "You have no months of address left."}
+            {appsumo
+              ? addressCredits > 0
+                ? `You have ${addressCredits} credit${addressCredits === 1 ? "" : "s"} left.`
+                : "You have no credits left."
+              : addressCredits > 0
+                ? `You have ${addressCredits} month${addressCredits === 1 ? "" : "s"} of address left.`
+                : "You have no months of address left."}
           </p>
           <div className="mt-4 flex flex-wrap gap-3">
-            {ADDRESS_CREDIT_PACKS.map((pack) => (
+            {creditPacks.map((pack) => (
               <Button
                 key={pack.months}
                 disabled={buyingMonths !== null}
@@ -568,7 +589,9 @@ export function LinkedInAccountsPanel({
                 variant={pack.months === 6 ? "default" : "outline"}
               >
                 {buyingMonths === pack.months && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                {pack.months} months for ${pack.usd}
+                {appsumo
+                  ? `${pack.months} credit${pack.months === 1 ? "" : "s"} for $${pack.usd}`
+                  : `${pack.months} months for $${pack.usd}`}
               </Button>
             ))}
           </div>

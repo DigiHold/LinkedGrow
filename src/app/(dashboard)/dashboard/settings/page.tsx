@@ -159,7 +159,6 @@ function SettingsContent() {
   const canConnectLinkedIn = mayConnectAccount({
     stripeSubscriptionId: session?.user?.stripeSubscriptionId,
     isAdmin: session?.user?.isAdmin,
-    dealExpiresAt: session?.user?.dealExpiresAt,
     addressCredits: session?.user?.addressCredits,
   });
   const searchParams = useSearchParams();

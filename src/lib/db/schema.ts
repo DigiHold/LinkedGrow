@@ -39,10 +39,17 @@ export const users = sqliteTable("users", {
   // Last time the abandoned-checkout email went out, so retries never spam.
   abandonEmailedAt: integer("abandon_emailed_at"),
   ltdSource: text("ltd_source", { enum: ["stripe", "dealify", "dealmirror", "dealfuel"] }),
-  /** A year bought up front through a marketplace code. No card, no Stripe row: the date is the contract. */
+  /**
+   * A lifetime licence bought through a marketplace code. No card, no Stripe
+   * row and no end date: the plan follows the codes held, and every month of a
+   * connected account is paid by a credit (addressCredits).
+   */
   dealSource: text("deal_source", { enum: ["appsumo"] }),
-  dealExpiresAt: integer("deal_expires_at", { mode: "timestamp" }),
-  /** Months of dedicated address paid up front, one taken per bought or renewed month. */
+  /**
+   * Months paid up front, one taken per bought or renewed month of dedicated
+   * address. For a v1 lifetime licence a month is the address alone, for an
+   * AppSumo licence it is the whole connected account, agent included.
+   */
   addressCredits: integer("address_credits").notNull().default(0),
   stripeCustomerId: text("stripe_customer_id"),
   stripeSubscriptionId: text("stripe_subscription_id"),

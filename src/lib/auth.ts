@@ -188,9 +188,7 @@ const authConfig: NextAuthConfig = {
             ? new Date(dbUser.trialEndedAt as Date).getTime()
             : null;
           token.stripeSubscriptionId = dbUser.stripeSubscriptionId;
-          token.dealExpiresAt = dbUser.dealExpiresAt
-            ? new Date(dbUser.dealExpiresAt as Date).getTime()
-            : null;
+          token.dealSource = dbUser.dealSource ?? null;
           token.addressCredits = Number(dbUser.addressCredits ?? 0);
 
           token.isTeamMember = data.isTeamMember;
@@ -231,7 +229,7 @@ const authConfig: NextAuthConfig = {
         session.user.hasUsedTrial = token.hasUsedTrial as boolean;
         session.user.trialEndedAt = token.trialEndedAt as number | null;
         session.user.stripeSubscriptionId = token.stripeSubscriptionId as string | null;
-        session.user.dealExpiresAt = token.dealExpiresAt as number | null;
+        session.user.dealSource = token.dealSource as string | null;
         session.user.addressCredits = (token.addressCredits as number | undefined) ?? 0;
       }
       return session;
@@ -265,7 +263,7 @@ declare module "next-auth" {
       hasUsedTrial?: boolean;
       trialEndedAt?: number | null;
       stripeSubscriptionId?: string | null;
-      dealExpiresAt?: number | null;
+      dealSource?: string | null;
       addressCredits?: number;
     };
   }

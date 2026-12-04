@@ -55,7 +55,7 @@ async function freshDb(): Promise<void> {
        id TEXT PRIMARY KEY, email TEXT, plan TEXT NOT NULL DEFAULT 'pro',
        has_used_trial INTEGER NOT NULL DEFAULT 0, stripe_subscription_id TEXT,
        is_lifetime_deal INTEGER NOT NULL DEFAULT 0, is_admin INTEGER NOT NULL DEFAULT 0,
-       deal_expires_at INTEGER,
+       deal_source TEXT,
        auto_like_after_publish INTEGER DEFAULT 1)`,
     `CREATE TABLE teams (id TEXT PRIMARY KEY, owner_id TEXT NOT NULL)`,
     `CREATE TABLE team_members (id TEXT PRIMARY KEY, team_id TEXT NOT NULL, user_id TEXT NOT NULL)`,
@@ -532,7 +532,7 @@ test("the renewal clause renews every bound address when self hosted and the clo
   assert.equal(renewClause("self-hosted"), "");
   assert.equal(
     renewClause("cloud"),
-    "AND (u.is_admin = 1 OR (u.stripe_subscription_id IS NOT NULL AND u.stripe_subscription_id != '') OR COALESCE(u.deal_expires_at, 0) > unixepoch())"
+    "AND (u.is_admin = 1 OR (u.stripe_subscription_id IS NOT NULL AND u.stripe_subscription_id != ''))"
   );
   // The renewal pass anchors the fragment on a true literal to read it as a
   // column; with no user row the cloud text must come out as not paying.
@@ -558,16 +558,14 @@ test("the renewal clause renews every bound address when self hosted and the clo
   assert.equal(await paying("cloud", "renew-sub"), 1);
   assert.equal(await paying("cloud", "renew-free"), 0);
   assert.equal(await paying("cloud", null), 0);
-  // A prepaid deal pays for the address until the day it ends, and not after.
-  const day = 86400;
-  const nowSec = Math.floor(Date.now() / 1000);
+  // An AppSumo licence is for life and pays for no month by itself: its
+  // accounts renew on credits, through the credit branch of the renewal pass.
   await db().execute({
-    sql: `INSERT INTO users (id, email, plan, stripe_subscription_id, is_lifetime_deal, is_admin, deal_expires_at)
-          VALUES ('renew-deal', 'deal@example.com', 'pro', NULL, 0, 0, ?), ('renew-deal-over', 'over@example.com', 'pro', NULL, 0, 0, ?)`,
-    args: [nowSec + 30 * day, nowSec - day],
+    sql: `INSERT INTO users (id, email, plan, stripe_subscription_id, is_lifetime_deal, is_admin, deal_source)
+          VALUES ('renew-appsumo', 'sumo@example.com', 'business', NULL, 0, 0, 'appsumo')`,
+    args: [],
   });
-  assert.equal(await paying("cloud", "renew-deal"), 1);
-  assert.equal(await paying("cloud", "renew-deal-over"), 0);
+  assert.equal(await paying("cloud", "renew-appsumo"), 0);
 });
 
 test("the horizon reaches forward far enough to prepare, and no further", async () => {

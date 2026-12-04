@@ -115,18 +115,18 @@ export function payingClause(edition: Edition): string {
 }
 
 /**
- * Who a dedicated address is renewed for, the connect gate's "still pays"
- * (mayConnect in the dashboard) re-read every morning by the renewal pass.
- * A prepaid deal pays until users.deal_expires_at, same as in the dashboard.
- * A lifetime holder is not on the list: the licence bought the posting tools
- * once, not an address every month, and since 2026-12-04 nobody gets one on
- * Nicolas's money. The self hosted edition bills nobody, so every bound
- * address is renewed.
+ * Who a dedicated address is renewed for on the plan, the connect gate's
+ * "still pays" (mayConnectAccount in the dashboard) re-read every morning by
+ * the renewal pass. Licences are not on the list, the v1 lifetime one nor the
+ * AppSumo one: both were bought once, and every month of address they use is
+ * a credit, taken by the credit branch of the same pass. Since 2026-12-04
+ * nobody gets a month on Nicolas's money. The self hosted edition bills
+ * nobody, so every bound address is renewed.
  */
 export function renewClause(edition: Edition): string {
   return edition === "self-hosted"
     ? ""
-    : "AND (u.is_admin = 1 OR (u.stripe_subscription_id IS NOT NULL AND u.stripe_subscription_id != '') OR COALESCE(u.deal_expires_at, 0) > unixepoch())";
+    : "AND (u.is_admin = 1 OR (u.stripe_subscription_id IS NOT NULL AND u.stripe_subscription_id != ''))";
 }
 
 /** The dashboard paywall on a queued post, kept identical to the app's src/proxy.ts. */

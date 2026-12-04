@@ -10,7 +10,7 @@ async function freshDb(): Promise<void> {
     `CREATE TABLE users (
        id TEXT PRIMARY KEY, plan TEXT NOT NULL DEFAULT 'free',
        stripe_subscription_id TEXT, is_lifetime_deal INTEGER NOT NULL DEFAULT 0,
-       is_admin INTEGER NOT NULL DEFAULT 0, deal_expires_at INTEGER,
+       is_admin INTEGER NOT NULL DEFAULT 0, deal_source TEXT,
        address_credits INTEGER NOT NULL DEFAULT 0)`,
     `CREATE TABLE linkedin_accounts (id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL)`,
     `CREATE TABLE proxy_allocations (
@@ -45,21 +45,23 @@ test("only an account that still pays gets an address bought for it", async () =
     `INSERT INTO users (id, stripe_subscription_id) VALUES ('subscriber', 'sub_1')`,
     `INSERT INTO users (id, is_lifetime_deal) VALUES ('lifetime', 1)`,
     `INSERT INTO users (id) VALUES ('cancelled')`,
-    { sql: `INSERT INTO users (id, deal_expires_at) VALUES ('deal', ?)`, args: [now + 86_400] },
-    { sql: `INSERT INTO users (id, deal_expires_at) VALUES ('deal-over', ?)`, args: [now - 86_400] },
+    `INSERT INTO users (id, deal_source) VALUES ('appsumo', 'appsumo')`,
+    `INSERT INTO users (id, deal_source, address_credits) VALUES ('appsumo-credit', 'appsumo', 1)`,
   ]);
   await waiting("a-cancelled", "cancelled", 1);
   await waiting("b-subscriber", "subscriber", 2);
   await waiting("c-lifetime", "lifetime", 3);
-  await waiting("d-deal", "deal", 4);
-  await waiting("e-deal-over", "deal-over", 5);
+  await waiting("d-appsumo", "appsumo", 4);
+  await waiting("e-appsumo-credit", "appsumo-credit", 5);
 
   // The lifetime holder gets nothing bought either: a licence paid for the
   // posting tools once, not for an address every month (Nicolas, 2026-12-04).
+  // An AppSumo licence is for life too, so it is served only with a credit,
+  // and pays with it.
   const rows = await pendingToFulfil("cloud");
   assert.deepEqual(
-    rows.map((r) => r.id),
-    ["b-subscriber", "d-deal"]
+    rows.map((r) => [r.id, r.funding]),
+    [["b-subscriber", "plan"], ["e-appsumo-credit", "credit"]]
   );
   // A self hosted instance bills nobody: everything waiting is its operator's.
   assert.equal((await pendingToFulfil("self-hosted")).length, 5);
