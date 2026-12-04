@@ -149,19 +149,18 @@ function isSettingsTab(value: string | null): value is SettingsTab {
 
 function SettingsContent() {
   /**
-   * Who may connect a LinkedIn account: anybody paying, every lifetime holder
-   * (they bought the posting half before agents existed), and admins. The
-   * middleware already walls the rest out of the dashboard; settings stays
-   * reachable so they can pay, which is why this panel needs its own check.
+   * Who may connect a LinkedIn account: anybody who pays for the dedicated
+   * address it needs, and admins. The middleware already walls the rest out
+   * of the dashboard; settings stays reachable so they can pay, which is why
+   * this panel needs its own check.
    */
   const { theme, setTheme } = useTheme();
   const { data: session, update: updateSession } = useSession();
-  const canConnectLinkedIn =
-    hasAgentSubscription({
-      stripeSubscriptionId: session?.user?.stripeSubscriptionId,
-      isAdmin: session?.user?.isAdmin,
-      dealExpiresAt: session?.user?.dealExpiresAt,
-    }) || !!session?.user?.isLifetimeDeal;
+  const canConnectLinkedIn = hasAgentSubscription({
+    stripeSubscriptionId: session?.user?.stripeSubscriptionId,
+    isAdmin: session?.user?.isAdmin,
+    dealExpiresAt: session?.user?.dealExpiresAt,
+  });
   const searchParams = useSearchParams();
   const [mounted, setMounted] = useState(false);
 

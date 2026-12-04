@@ -532,7 +532,7 @@ test("the renewal clause renews every bound address when self hosted and the clo
   assert.equal(renewClause("self-hosted"), "");
   assert.equal(
     renewClause("cloud"),
-    "AND (u.is_admin = 1 OR u.is_lifetime_deal = 1 OR (u.stripe_subscription_id IS NOT NULL AND u.stripe_subscription_id != '') OR COALESCE(u.deal_expires_at, 0) > unixepoch())"
+    "AND (u.is_admin = 1 OR (u.stripe_subscription_id IS NOT NULL AND u.stripe_subscription_id != '') OR COALESCE(u.deal_expires_at, 0) > unixepoch())"
   );
   // The renewal pass anchors the fragment on a true literal to read it as a
   // column; with no user row the cloud text must come out as not paying.
@@ -546,9 +546,13 @@ test("the renewal clause renews every bound address when self hosted and the clo
   };
   await db().execute({
     sql: `INSERT INTO users (id, email, plan, stripe_subscription_id, is_lifetime_deal, is_admin)
-          VALUES ('renew-free', 'free@example.com', 'free', NULL, 0, 0), ('renew-sub', 'sub@example.com', 'pro', 'sub_1', 0, 0)`,
+          VALUES ('renew-free', 'free@example.com', 'free', NULL, 0, 0), ('renew-sub', 'sub@example.com', 'pro', 'sub_1', 0, 0),
+                 ('renew-lifetime', 'ltd@example.com', 'business', NULL, 1, 0)`,
     args: [],
   });
+  // A lifetime holder bought the posting tools once, not a dedicated address
+  // every month. Nicolas, 2026-12-04: he never pays one out of his own pocket.
+  assert.equal(await paying("cloud", "renew-lifetime"), 0);
   assert.equal(await paying("self-hosted", "renew-free"), 1);
   assert.equal(await paying("self-hosted", null), 1);
   assert.equal(await paying("cloud", "renew-sub"), 1);

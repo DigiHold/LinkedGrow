@@ -70,11 +70,13 @@ export async function GET() {
 
     // Whether connecting is even open to this workspace, so the panel can
     // route a cardless user to the trial checkout instead of a dead form.
-    // Same condition as the POST below, one exception included (lifetime).
+    // Same condition as the POST below.
     const owner = data.owner ?? data.user;
-    const subscribed =
-      hasAgentSubscription({ stripeSubscriptionId: owner.stripeSubscriptionId, isAdmin: data.user.isAdmin, dealExpiresAt: owner.dealExpiresAt }) ||
-      !!owner.isLifetimeDeal;
+    const subscribed = hasAgentSubscription({
+      stripeSubscriptionId: owner.stripeSubscriptionId,
+      isAdmin: data.user.isAdmin,
+      dealExpiresAt: owner.dealExpiresAt,
+    });
 
     return NextResponse.json({
       subscribed,
@@ -142,17 +144,19 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "User not found" }, { status: 404 });
     }
     /**
-     * Card first, connection second, with one exception.
+     * Card first, connection second.
      *
-     * Connecting buys a dedicated address within minutes, so it cannot be
-     * open to accounts that have never paid. Lifetime holders are the
-     * exception and always will be: they bought the posting half outright
-     * before agents existed, and posting runs on this same connection.
+     * Connecting buys a dedicated address within minutes, so it is open only
+     * to accounts that pay for it. A lifetime licence is not one of them: it
+     * bought the posting tools once, not an address every month, and Nicolas
+     * pays for none (2026-12-04).
      */
     const owner = data.owner ?? data.user;
-    const mayConnect =
-      hasAgentSubscription({ stripeSubscriptionId: owner.stripeSubscriptionId, isAdmin: data.user.isAdmin, dealExpiresAt: owner.dealExpiresAt }) ||
-      !!owner.isLifetimeDeal;
+    const mayConnect = hasAgentSubscription({
+      stripeSubscriptionId: owner.stripeSubscriptionId,
+      isAdmin: data.user.isAdmin,
+      dealExpiresAt: owner.dealExpiresAt,
+    });
     if (!mayConnect) {
       return NextResponse.json(
         { error: "Pick a plan before connecting an account.", needsCheckout: true },

@@ -74,7 +74,7 @@ async function runWatchdog() {
         eq(proxyAllocations.status, "active"),
         isNotNull(proxyAllocations.expiresAt),
         lt(proxyAllocations.expiresAt, danger),
-        sql`(${users.isAdmin} = 1 OR ${users.isLifetimeDeal} = 1 OR (${users.stripeSubscriptionId} IS NOT NULL AND ${users.stripeSubscriptionId} != '') OR COALESCE(${users.dealExpiresAt}, 0) > unixepoch())`
+        sql`(${users.isAdmin} = 1 OR (${users.stripeSubscriptionId} IS NOT NULL AND ${users.stripeSubscriptionId} != '') OR COALESCE(${users.dealExpiresAt}, 0) > unixepoch())`
       )
     );
 

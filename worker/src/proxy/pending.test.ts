@@ -53,10 +53,12 @@ test("only an account that still pays gets an address bought for it", async () =
   await waiting("d-deal", "deal", 4);
   await waiting("e-deal-over", "deal-over", 5);
 
+  // The lifetime holder gets nothing bought either: a licence paid for the
+  // posting tools once, not for an address every month (Nicolas, 2026-12-04).
   const rows = await pendingToFulfil("cloud");
   assert.deepEqual(
     rows.map((r) => r.id),
-    ["b-subscriber", "c-lifetime", "d-deal"]
+    ["b-subscriber", "d-deal"]
   );
   // A self hosted instance bills nobody: everything waiting is its operator's.
   assert.equal((await pendingToFulfil("self-hosted")).length, 5);
