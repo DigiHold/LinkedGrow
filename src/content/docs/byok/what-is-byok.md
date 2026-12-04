@@ -11,9 +11,16 @@ order: 1
 
 ## Bring Your Own Key explained
 
+<!-- edition: self-hosted -->
 BYOK stands for Bring Your Own Key, and it is how every model call in LinkedGrow is paid for. Nothing is resold and nothing is metered: you connect an API key of your own from OpenAI, Anthropic, Google AI, Grok, Perplexity or Kimi, and that provider bills you for what you used.
 
 LinkedGrow itself has no price on the self hosted edition: you pay for your server, and you pay the AI provider directly for actual usage at their API rates. Nothing is marked up along the way.
+<!-- /edition -->
+<!-- edition: cloud -->
+BYOK stands for Bring Your Own Key, and it is how the posts, carousels, hooks and ideas you generate in LinkedGrow are paid for. You connect an API key of your own from OpenAI, Anthropic, Google AI, Grok, Perplexity or Kimi, and that provider bills you for what you used, with nothing resold in between.
+
+On linkedgrow.ai your plan pays for the platform and for the AI your agents run on, and you pay the AI provider directly for what you generate, at their own API rates. Nothing is marked up along the way.
+<!-- /edition -->
 
 ## How it works
 
@@ -27,16 +34,31 @@ The AI provider charges you based on actual usage. Each post generation typicall
 
 ## Which key pays for what
 
+<!-- edition: self-hosted -->
 Two different AI keys sit behind a self hosted instance:
 
 | | Which key | What it costs |
 |---|---|---|
 | Everything the agents think: finding leads, scoring them, writing messages | The instance key from the setup wizard | Billed by that provider to whoever set the instance up |
 | Everything you generate: posts, carousels, hooks, ideas | Your own key from Settings | Billed to you by that provider, a few cents per generation |
+<!-- /edition -->
+<!-- edition: cloud -->
+LinkedGrow runs on 2 different AI keys, and only one of them is yours:
+
+| | Which key | What it costs |
+|---|---|---|
+| Everything the agents think: finding leads, scoring them, writing messages | LinkedGrow's own key | Included in your plan |
+| Everything you generate: posts, carousels, hooks, ideas | Your own key from Settings | Billed to you by that provider, a few cents per generation |
+<!-- /edition -->
 
 So the content side is unlimited at cost price. Generate 10 posts a month or 200, you pay your provider for exactly what you used, and you choose the model.
 
+<!-- edition: self-hosted -->
 The agent key is the administrator's business rather than yours, and it carries its own ceilings: 1 dollar a day per agent and 12 dollars a month per LinkedIn account by default.
+<!-- /edition -->
+<!-- edition: cloud -->
+The agent key belongs to LinkedGrow, so its usage never reaches your provider bill. It works under its own ceilings, $1 a day per agent and $12 a month for each agent on a LinkedIn account, or a single $9 pool for an account paid with account credits.
+<!-- /edition -->
 
 ## Benefits of BYOK
 

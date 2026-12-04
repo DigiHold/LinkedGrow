@@ -9,7 +9,12 @@ order: 2
 
 LinkedGrow provides a REST API that lets you manage your posts programmatically. You can create, read, update, and delete posts through API calls, making it easy to integrate LinkedGrow into your existing tools and workflows.
 
+<!-- edition: self-hosted -->
 Every user of the instance can create a key and call the API with it.
+<!-- /edition -->
+<!-- edition: cloud -->
+On linkedgrow.ai the API answers on the Pro and Business plans, and a key stops working once its workspace has no active plan.
+<!-- /edition -->
 
 ## What You Can Do with the API
 
@@ -70,7 +75,12 @@ Requests without a valid API key will receive a 401 Unauthorized response. Reque
 
 The posts endpoint lets you manage your LinkedIn posts:
 
+<!-- edition: self-hosted -->
 **Base URL:** the address of your instance followed by `/api/v1/posts`
+<!-- /edition -->
+<!-- edition: cloud -->
+**Base URL:** `https://linkedgrow.ai/api/v1/posts`
+<!-- /edition -->
 
 #### List All Posts
 
@@ -218,4 +228,9 @@ Revoking an API key takes effect immediately, and any integration using that key
 
 ## Questions?
 
+<!-- edition: self-hosted -->
 For a bug or a feature request, open an issue on the [LinkedGrow GitHub repository](https://github.com/DigiHold/LinkedGrow/issues).
+<!-- /edition -->
+<!-- edition: cloud -->
+For a bug or a feature request, write to [contact@linkedgrow.ai](mailto:contact@linkedgrow.ai).
+<!-- /edition -->

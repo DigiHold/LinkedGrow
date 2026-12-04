@@ -13,7 +13,12 @@ order: 2
 
 LinkedGrow's team collaboration features let you work together with colleagues on LinkedIn content. You can invite team members, assign roles with different permission levels, and manage content as a team - all from a shared workspace.
 
+<!-- edition: self-hosted -->
 Every user of the instance can create a team and invite colleagues from the Team page.
+<!-- /edition -->
+<!-- edition: cloud -->
+Team collaboration is on the Business plan, which lets you create a team and invite colleagues from the Team page.
+<!-- /edition -->
 
 ## Creating a Team
 
@@ -112,4 +117,9 @@ When a member is removed, their content remains in the team workspace. They lose
 
 ## Questions?
 
+<!-- edition: self-hosted -->
 Your instance administrator manages the accounts on the instance, and anything broken belongs on the [LinkedGrow issue tracker](https://github.com/DigiHold/LinkedGrow/issues).
+<!-- /edition -->
+<!-- edition: cloud -->
+For anything this page does not answer, or anything that does not work the way it describes, write to [contact@linkedgrow.ai](mailto:contact@linkedgrow.ai).
+<!-- /edition -->

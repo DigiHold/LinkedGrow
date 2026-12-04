@@ -9,7 +9,12 @@ order: 1
 
 LinkedGrow runs on a server of yours, at the address whoever installed it gave you, or on the hosted service at linkedgrow.ai. The first account created on a self hosted instance is the administrator, and it lands on the setup wizard right after signing in: instance name and address, the AI key the agents run on, dedicated addresses, email, storage. The [self hosting](/docs/self-hosting/install) pages cover the installation and each step of the wizard.
 
+<!-- edition: self-hosted -->
 Everyone else creates an account with an email and a password, or with Google when the administrator switched it on. When sign ups are closed, which the wizard does by default, the administrator invites people from the Team page instead. Anyone who signs in before the wizard is finished sees a page saying the instance is still being set up.
+<!-- /edition -->
+<!-- edition: cloud -->
+On linkedgrow.ai you create your account at [linkedgrow.ai/sign-up](https://linkedgrow.ai/sign-up), with an email and a password or with Google.
+<!-- /edition -->
 
 ## Connect your LinkedIn account
 
@@ -23,7 +28,12 @@ Both credentials are encrypted before they are stored and decrypted only in memo
 
 ## Set up AI for posts
 
+<!-- edition: self-hosted -->
 The AI key from the setup wizard runs the agents, and the administrator who ran that wizard also has it in their own AI settings. Every other account starts with nothing there, and the post generator answers that there is no key until one is saved:
+<!-- /edition -->
+<!-- edition: cloud -->
+The agents run on LinkedGrow's own AI key, which comes with your plan. The posts you generate run on a key of your own, and until one is saved the post generator answers that there is no key:
+<!-- /edition -->
 
 1. Go to **Settings > AI API** from the sidebar
 2. Choose a provider and paste your API key from the provider's dashboard

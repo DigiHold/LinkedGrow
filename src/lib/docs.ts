@@ -1,12 +1,14 @@
 import fs from "fs";
 import path from "path";
 import matter from "gray-matter";
+import { EDITION } from "@/lib/edition";
 import { unified } from "unified";
 import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
 import remarkRehype from "remark-rehype";
 import rehypeStringify from "rehype-stringify";
 import rehypeSlug from "rehype-slug";
+import { stripEditionBlocks } from "@/lib/docs-edition";
 
 const DOCS_DIR = path.join(process.cwd(), "src/content/docs");
 
@@ -133,7 +135,9 @@ export async function getArticle(categorySlug: string, articleSlug: string): Pro
     .use(remarkRehype, { allowDangerousHtml: true })
     .use(rehypeSlug)
     .use(rehypeStringify, { allowDangerousHtml: true })
-    .process(markdownContent);
+    // The other edition's blocks go before the render, so neither the page
+    // nor its table of contents, which is read off this HTML, ever sees them.
+    .process(stripEditionBlocks(markdownContent, EDITION, `${categorySlug}/${articleSlug}.md`));
 
   return {
     slug: articleSlug,
