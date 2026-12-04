@@ -7,6 +7,8 @@ import { loadSessionUser } from "@/lib/auth-user";
 import { encryptApiKey, EncryptionNotConfiguredError } from "@/lib/encryption";
 import { rateLimit, getClientIP } from "@/lib/rate-limit";
 import { agentQuotaFor, effectivePlan, mayConnectAccount } from "@/lib/plans";
+import { EDITION } from "@/lib/edition";
+import { loginMethodFor } from "@/lib/remote-login";
 
 /**
  * The connected LinkedIn accounts in this workspace, for the agent wizard's
@@ -60,6 +62,7 @@ export async function GET() {
         challengeState: linkedinAccounts.challengeState,
         warmupStartedAt: linkedinAccounts.warmupStartedAt,
         dailyInviteCap: linkedinAccounts.dailyInviteCap,
+        loginMethod: linkedinAccounts.loginMethod,
         agentCount: count(agents.id),
       })
       .from(linkedinAccounts)
@@ -85,6 +88,9 @@ export async function GET() {
       // lifetime licence pays for its address that way, never by plan.
       lifetime: !!owner.isLifetimeDeal,
       addressCredits: Number(owner.addressCredits ?? 0),
+      // How a new account connects here: the sign in form, or the remote login
+      // window for an AppSumo workspace (src/lib/remote-login.ts).
+      loginMethod: loginMethodFor(EDITION, owner),
       accounts: rows.map((r) => ({
         id: r.id,
         // Selected above for a reason and then dropped here, which took the
@@ -101,6 +107,7 @@ export async function GET() {
         challengeState: r.challengeState,
         warmupStartedAt: r.warmupStartedAt,
         dailyInviteCap: r.dailyInviteCap,
+        loginMethod: r.loginMethod,
         agentCount: r.agentCount,
       })),
     });
@@ -157,6 +164,14 @@ export async function POST(request: NextRequest) {
      * none (2026-12-04).
      */
     const owner = data.owner ?? data.user;
+    // A workspace that signs in through the remote login window never hands
+    // us a password, not even by calling this route directly.
+    if (loginMethodFor(EDITION, owner) === "window") {
+      return NextResponse.json(
+        { error: "Connect this account through the LinkedIn sign in window." },
+        { status: 400 }
+      );
+    }
     const mayConnect = mayConnectAccount({
       stripeSubscriptionId: owner.stripeSubscriptionId,
       isAdmin: data.user.isAdmin,
