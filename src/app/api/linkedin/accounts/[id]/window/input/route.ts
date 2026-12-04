@@ -5,7 +5,8 @@ import { db } from "@/lib/db";
 import { remoteLoginInputs, remoteLogins } from "@/lib/db/schema";
 import { loadSessionUser } from "@/lib/auth-user";
 import { rateLimit } from "@/lib/rate-limit";
-import { parseWindowInput } from "@/lib/remote-login";
+import { encryptApiKey } from "@/lib/encryption";
+import { isWindowAnswering, parseWindowInput } from "@/lib/remote-login";
 
 /**
  * One thing the owner did in the remote login window: a click, some typed
@@ -13,9 +14,11 @@ import { parseWindowInput } from "@/lib/remote-login";
  * the row in the same poll.
  *
  * The text can be the LinkedIn password on its way to LinkedIn's own field.
- * It is written once, read once by the worker, deleted, and never logged or
- * returned. Only a live window owned by the caller's workspace accepts input,
- * and only the inputs a login form needs (parseWindowInput).
+ * It is stored encrypted, with the same key and function as an account's
+ * password, read once by the worker, deleted, and never logged or returned.
+ * Only a live window owned by the caller's workspace accepts input, only while
+ * its worker is still answering (isWindowAnswering), and only the inputs a
+ * login form needs (parseWindowInput).
  */
 
 /** Typing is one request per burst of keys, so this is generous on purpose. */
@@ -47,6 +50,7 @@ export async function POST(
         id: remoteLogins.id,
         width: remoteLogins.frameWidth,
         height: remoteLogins.frameHeight,
+        updatedAt: remoteLogins.updatedAt,
       })
       .from(remoteLogins)
       .where(
@@ -62,6 +66,14 @@ export async function POST(
     if (!window || !window.width || !window.height) {
       return NextResponse.json({ error: "The window is not open" }, { status: 409 });
     }
+    // Refused rather than queued: whatever is typed into a window nobody is
+    // replaying would wait in the table, and it may be the password.
+    if (!isWindowAnswering(window.updatedAt, now)) {
+      return NextResponse.json(
+        { error: "The sign in window stopped answering. Close it and open it again." },
+        { status: 409 }
+      );
+    }
 
     const body = await request.json().catch(() => null);
     const input = parseWindowInput(body, { width: window.width, height: window.height });
@@ -74,7 +86,12 @@ export async function POST(
       kind: input.kind,
       x: input.kind === "click" ? input.x : null,
       y: input.kind === "click" ? input.y : input.kind === "scroll" ? input.dy : null,
-      text: input.kind === "text" ? input.text : input.kind === "key" ? input.key : null,
+      text:
+        input.kind === "text"
+          ? encryptApiKey(input.text)
+          : input.kind === "key"
+            ? input.key
+            : null,
       createdAt: now,
     });
     return NextResponse.json({ ok: true });

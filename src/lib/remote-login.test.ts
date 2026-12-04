@@ -2,8 +2,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   WINDOW_IDLE_SECONDS,
+  WINDOW_QUIET_SECONDS,
   WINDOW_KEYS,
   WINDOW_TTL_SECONDS,
+  isWindowAnswering,
   loginMethodFor,
   parseWindowInput,
 } from "./remote-login";
@@ -88,4 +90,19 @@ test("anything that is not an input is refused", () => {
 test("a window is short lived", () => {
   assert.equal(WINDOW_TTL_SECONDS, 15 * 60);
   assert.equal(WINDOW_IDLE_SECONDS, 90);
+});
+
+/**
+ * A live window whose worker went quiet must refuse input, or a password typed
+ * into a picture nobody is replaying waits in a table for nobody. The worker
+ * touches the row every 5 seconds while live, so 20 seconds of silence means
+ * it is gone, and a beat that is merely late does not.
+ */
+test("a window answers while its worker touched it in the last 20 seconds", () => {
+  const now = new Date("2026-12-04T10:00:30Z");
+  assert.equal(WINDOW_QUIET_SECONDS, 20);
+  assert.equal(isWindowAnswering(new Date("2026-12-04T10:00:25Z"), now), true);
+  assert.equal(isWindowAnswering(new Date("2026-12-04T10:00:10Z"), now), true);
+  assert.equal(isWindowAnswering(new Date("2026-12-04T10:00:09Z"), now), false);
+  assert.equal(isWindowAnswering(new Date("2026-12-04T09:00:00Z"), now), false);
 });

@@ -445,9 +445,9 @@ export function LinkedInAccountsPanel({
                     </p>
                   )}
                   {/* A window account has no password, so nothing signs it in
-                      but its owner. The button is the only way back. */}
-                  {mode === "manage" &&
-                    account.loginMethod === "window" &&
+                      but its owner. The button is the only way back, in the
+                      agent wizard's picker as much as in Settings. */}
+                  {account.loginMethod === "window" &&
                     account.status !== "active" &&
                     account.status !== "restricted" && (
                       <Button

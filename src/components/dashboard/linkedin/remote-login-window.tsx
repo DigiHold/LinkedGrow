@@ -62,12 +62,21 @@ function isWindowKey(key: string): boolean {
   return (WINDOW_KEYS as readonly string[]).includes(key);
 }
 
+/**
+ * One window, from its first poll to its end. The dialog mounts a new one,
+ * keyed on the window's id, each time a window is opened, so a reopened
+ * window starts polling from scratch.
+ */
 export function RemoteLoginWindow({
   accountId,
   onDone,
+  onReopen,
+  reopening = false,
 }: {
   accountId: string;
   onDone?: () => void;
+  onReopen?: () => void;
+  reopening?: boolean;
 }) {
   const [state, setState] = useState<WindowState | null>(null);
   const [picture, setPicture] = useState<string | null>(null);
@@ -196,6 +205,21 @@ export function RemoteLoginWindow({
 
   const status = state?.status ?? "waiting";
 
+  // Escape belongs to LinkedIn while the window is live: its own dialogs close
+  // with it. The dialog around this one ignores it then (WindowLoginDialog),
+  // and it is sent here whatever has the focus, unless the hidden input has
+  // it, whose own handler already sent it.
+  useEffect(() => {
+    if (status !== "live") return;
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.target === keyboard.current) return;
+      flush();
+      send({ kind: "key", key: "Escape" });
+    };
+    document.addEventListener("keydown", escape);
+    return () => document.removeEventListener("keydown", escape);
+  }, [status, flush, send]);
+
   if (status === "done") {
     return (
       <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-[13px] leading-relaxed text-emerald-800 dark:border-emerald-500/25 dark:bg-emerald-500/10 dark:text-emerald-200">
@@ -206,8 +230,27 @@ export function RemoteLoginWindow({
 
   if (status === "failed" || status === "expired" || status === "none") {
     return (
-      <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-[13px] leading-relaxed text-amber-800 dark:border-amber-500/25 dark:bg-amber-500/10 dark:text-amber-200">
-        {state?.message ?? "This window is closed. Open it again to sign in."}
+      <div className="flex flex-col gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 dark:border-amber-500/25 dark:bg-amber-500/10 sm:flex-row sm:items-center sm:justify-between">
+        <p className="text-[13px] leading-relaxed text-amber-800 dark:text-amber-200">
+          {state?.message ?? "This window is closed. Open it again to sign in."}
+        </p>
+        {onReopen && (
+          <Button
+            className="flex-none"
+            disabled={reopening}
+            onClick={onReopen}
+            size="sm"
+            type="button"
+            variant="outline"
+          >
+            {reopening ? (
+              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+            ) : (
+              <RotateCw className="mr-2 h-4 w-4" />
+            )}
+            Open the window again
+          </Button>
+        )}
       </div>
     );
   }
@@ -285,6 +328,7 @@ export function WindowLoginDialog({
 }) {
   const [country, setCountry] = useState("");
   const [accountId, setAccountId] = useState<string | null>(null);
+  const [loginId, setLoginId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [done, setDone] = useState(false);
@@ -294,11 +338,12 @@ export function WindowLoginDialog({
     setError("");
     try {
       const res = await fetch(`/api/linkedin/accounts/${id}/window`, { method: "POST" });
-      const data = (await res.json().catch(() => ({}))) as { error?: string };
-      if (!res.ok) {
+      const data = (await res.json().catch(() => ({}))) as { error?: string; loginId?: string };
+      if (!res.ok || !data.loginId) {
         setError(data.error || "The sign in window could not be opened.");
         return;
       }
+      setLoginId(data.loginId);
       setAccountId(id);
     } catch {
       setError("The sign in window could not be opened. Try again in a moment.");
@@ -314,6 +359,7 @@ export function WindowLoginDialog({
   const reset = () => {
     setCountry("");
     setAccountId(null);
+    setLoginId(null);
     setError("");
     setDone(false);
   };
@@ -340,11 +386,16 @@ export function WindowLoginDialog({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ country }),
       });
-      const data = (await res.json().catch(() => ({}))) as { id?: string; error?: string };
+      const data = (await res.json().catch(() => ({}))) as {
+        id?: string;
+        loginId?: string;
+        error?: string;
+      };
       if (!res.ok || !data.id) {
         setError(data.error || "The account could not be connected.");
         return;
       }
+      setLoginId(data.loginId ?? null);
       setAccountId(data.id);
       onConnected(data.id);
     } catch {
@@ -361,7 +412,14 @@ export function WindowLoginDialog({
 
   return (
     <Dialog onOpenChange={close} open={open}>
-      <DialogContent className="max-h-[90vh] overflow-y-auto rounded-2xl sm:max-w-3xl">
+      <DialogContent
+        className="max-h-[90vh] overflow-y-auto rounded-2xl sm:max-w-3xl"
+        // Escape is LinkedIn's while a window is showing (RemoteLoginWindow
+        // sends it there). Closing the dialog would cancel the sign in.
+        onEscapeKeyDown={(event) => {
+          if (accountId && !done) event.preventDefault();
+        }}
+      >
         <DialogHeader>
           <DialogTitle>
             {reconnectId ? "Sign in to LinkedIn again" : "Connect a LinkedIn account"}
@@ -373,7 +431,13 @@ export function WindowLoginDialog({
         </DialogHeader>
 
         {accountId ? (
-          <RemoteLoginWindow accountId={accountId} onDone={finished} />
+          <RemoteLoginWindow
+            accountId={accountId}
+            key={loginId ?? accountId}
+            onDone={finished}
+            onReopen={() => openFor(accountId)}
+            reopening={saving}
+          />
         ) : reconnectId ? (
           <div className="flex h-40 items-center justify-center">
             {saving ? (

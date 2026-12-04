@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, gt } from "drizzle-orm";
+import { and, desc, eq, inArray, lte, sql } from "drizzle-orm";
 import { db } from "./db";
 import { remoteLogins } from "./db/schema";
 import { WINDOW_TTL_SECONDS } from "./remote-login";
@@ -47,13 +47,53 @@ export function isOpen(row: WindowRow, now = new Date()): boolean {
  *
  * Pressing the button twice, or two tabs, must not open two Chrome sessions on
  * one LinkedIn account, which is exactly what LinkedIn reads as a stolen
- * session. So an open window is handed back rather than doubled.
+ * session. So an open window is handed back rather than doubled, and the
+ * decision is one statement: the insert only happens when no window of the
+ * account is waiting or live, so two requests landing together cannot both
+ * pass the check. The partial unique index `uq_remote_logins_open`
+ * (docker/migrations/006_remote_login.sql) refuses a second open row even if
+ * something else ever tries.
+ *
+ * A window still marked open past its end would block the new one through
+ * that index, so it is closed first, as the sweep would have.
  */
 export async function openWindowFor(
   linkedinAccountId: string,
   workspaceId: string,
   now = new Date()
 ): Promise<{ loginId: string; reused: boolean }> {
+  const nowSeconds = Math.floor(now.getTime() / 1000);
+  const id = crypto.randomUUID();
+
+  await db.batch([
+    db
+      .update(remoteLogins)
+      .set({
+        status: "expired",
+        frame: null,
+        message: "This window closed after 15 minutes. Open it again to sign in.",
+        updatedAt: now,
+      })
+      .where(
+        and(
+          eq(remoteLogins.linkedinAccountId, linkedinAccountId),
+          eq(remoteLogins.workspaceId, workspaceId),
+          inArray(remoteLogins.status, ["waiting", "live"]),
+          lte(remoteLogins.expiresAt, now)
+        )
+      ),
+    db.run(sql`
+      INSERT OR IGNORE INTO remote_logins
+        (id, linkedin_account_id, workspace_id, status, frame_seq, created_at, updated_at, expires_at)
+      SELECT ${id}, ${linkedinAccountId}, ${workspaceId}, 'waiting', 0,
+             ${nowSeconds}, ${nowSeconds}, ${nowSeconds + WINDOW_TTL_SECONDS}
+       WHERE NOT EXISTS (
+         SELECT 1 FROM remote_logins
+          WHERE linkedin_account_id = ${linkedinAccountId}
+            AND status IN ('waiting', 'live')
+       )`),
+  ]);
+
   const [open] = await db
     .select({ id: remoteLogins.id })
     .from(remoteLogins)
@@ -61,22 +101,11 @@ export async function openWindowFor(
       and(
         eq(remoteLogins.linkedinAccountId, linkedinAccountId),
         eq(remoteLogins.workspaceId, workspaceId),
-        inArray(remoteLogins.status, ["waiting", "live"]),
-        gt(remoteLogins.expiresAt, now)
+        inArray(remoteLogins.status, ["waiting", "live"])
       )
     )
+    .orderBy(desc(remoteLogins.createdAt))
     .limit(1);
-  if (open) return { loginId: open.id, reused: true };
-
-  const id = crypto.randomUUID();
-  await db.insert(remoteLogins).values({
-    id,
-    linkedinAccountId,
-    workspaceId,
-    status: "waiting",
-    createdAt: now,
-    updatedAt: now,
-    expiresAt: new Date(now.getTime() + WINDOW_TTL_SECONDS * 1000),
-  });
-  return { loginId: id, reused: false };
+  if (!open) throw new Error("The sign in window could not be opened");
+  return { loginId: open.id, reused: open.id !== id };
 }

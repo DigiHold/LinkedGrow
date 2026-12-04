@@ -19,6 +19,11 @@ CREATE TABLE IF NOT EXISTS remote_logins (
   expires_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_remote_logins_account ON remote_logins(linkedin_account_id, status);
+-- One open window per account, whatever reaches the table: two Chrome sessions
+-- on one LinkedIn account read as a stolen session (openWindowFor).
+CREATE UNIQUE INDEX IF NOT EXISTS uq_remote_logins_open ON remote_logins(linkedin_account_id) WHERE status IN ('waiting', 'live');
+-- The worker's sweep and its waiting list read by state and end.
+CREATE INDEX IF NOT EXISTS idx_remote_logins_status_expires ON remote_logins(status, expires_at);
 
 CREATE TABLE IF NOT EXISTS remote_login_inputs (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

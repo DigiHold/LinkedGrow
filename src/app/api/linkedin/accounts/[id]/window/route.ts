@@ -2,11 +2,11 @@ import { NextRequest, NextResponse } from "next/server";
 import { and, eq, inArray, isNull, lt, or } from "drizzle-orm";
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { linkedinAccounts, remoteLogins } from "@/lib/db/schema";
+import { linkedinAccounts, proxyAllocations, remoteLogins } from "@/lib/db/schema";
 import { loadSessionUser } from "@/lib/auth-user";
 import { rateLimit } from "@/lib/rate-limit";
 import { mayConnectAccount } from "@/lib/plans";
-import { allocationForAccount, requestAllocation } from "@/lib/proxy/allocate";
+import { requestAllocation } from "@/lib/proxy/allocate";
 import { ProxyProviderError } from "@/lib/proxy/provider";
 import { isOpen, latestWindow, openWindowFor } from "@/lib/remote-login-db";
 
@@ -148,7 +148,18 @@ export async function POST(
 
     // A window opens on the account's own address. One that lapsed (credits
     // ran out) is ordered again, which only a workspace that pays for it may do.
-    const address = await allocationForAccount(id);
+    // An address still being bought counts as present: its credit was spent
+    // when it was ordered, and asking for another would charge twice.
+    const [address] = await db
+      .select({ id: proxyAllocations.id })
+      .from(proxyAllocations)
+      .where(
+        and(
+          eq(proxyAllocations.linkedinAccountId, id),
+          inArray(proxyAllocations.status, ["ordering", "active"])
+        )
+      )
+      .limit(1);
     if (!address) {
       const owner = data.owner ?? data.user;
       const mayConnect = mayConnectAccount({

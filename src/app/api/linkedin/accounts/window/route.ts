@@ -86,7 +86,12 @@ export async function POST(request: NextRequest) {
       );
     }
     const current = await db
-      .select({ id: linkedinAccounts.id })
+      .select({
+        id: linkedinAccounts.id,
+        loginMethod: linkedinAccounts.loginMethod,
+        status: linkedinAccounts.status,
+        profileId: linkedinAccounts.profileId,
+      })
       .from(linkedinAccounts)
       .where(eq(linkedinAccounts.workspaceId, workspaceId));
     if (current.length >= quota) {
@@ -96,6 +101,24 @@ export async function POST(request: NextRequest) {
           quota: { used: current.length, limit: quota },
         },
         { status: 403 }
+      );
+    }
+
+    // A window account has no email, so the duplicate guard of the password
+    // form cannot see it, and nothing says who it is until LinkedIn shows the
+    // profile. While one is still unknown, a second one could be the same
+    // LinkedIn account signed in twice, so it waits. The worker refuses the
+    // duplicate itself once both are known (window-pass.ts, signedIn).
+    const unknown = current.find(
+      (a) => a.loginMethod === "window" && a.status === "pending" && !a.profileId
+    );
+    if (unknown) {
+      return NextResponse.json(
+        {
+          error:
+            "Finish signing in to the account you already added, or remove it, before adding another.",
+        },
+        { status: 409 }
       );
     }
 

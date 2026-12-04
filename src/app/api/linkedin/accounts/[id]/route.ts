@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { linkedinAccounts, agents } from "@/lib/db/schema";
-import { and, count, eq } from "drizzle-orm";
+import { linkedinAccounts, agents, remoteLoginInputs, remoteLogins } from "@/lib/db/schema";
+import { and, count, eq, inArray } from "drizzle-orm";
 import { loadSessionUser } from "@/lib/auth-user";
 import { AUTH_RATE_LIMITS, rateLimit } from "@/lib/rate-limit";
 import { releaseForAccount } from "@/lib/proxy/allocate";
@@ -137,6 +137,32 @@ export async function DELETE(
     if (!removed.length) {
       return NextResponse.json({ error: "Account not found" }, { status: 404 });
     }
+
+    // Its sign in windows go before its address does. A Chrome still open on
+    // this account would otherwise keep running on an address that is about
+    // to be handed to another account. Marked failed first, so a worker that
+    // reads the row between the statements already stops, then deleted with
+    // anything typed into them. The worker also stops on its own when the
+    // account row is gone (window-pass.ts, readState).
+    const ownWindows = and(
+      eq(remoteLogins.linkedinAccountId, id),
+      eq(remoteLogins.workspaceId, workspaceId)
+    );
+    await db.batch([
+      db
+        .update(remoteLogins)
+        .set({ status: "failed", message: "Account removed", frame: null, updatedAt: new Date() })
+        .where(and(ownWindows, inArray(remoteLogins.status, ["waiting", "live"]))),
+      db
+        .delete(remoteLoginInputs)
+        .where(
+          inArray(
+            remoteLoginInputs.loginId,
+            db.select({ id: remoteLogins.id }).from(remoteLogins).where(ownWindows)
+          )
+        ),
+      db.delete(remoteLogins).where(ownWindows),
+    ]);
 
     // The address goes back to the buffer rather than being cancelled at the
     // provider, per plan section 5b: addresses are inventory, and the next

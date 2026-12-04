@@ -37,6 +37,22 @@ export const WINDOW_TTL_SECONDS = 15 * 60;
 /** How long a live window survives once the dashboard stops watching it. */
 export const WINDOW_IDLE_SECONDS = 90;
 
+/**
+ * How long a live window may go without a word from the worker.
+ *
+ * Chrome's screencast sends no frame while the page is still, so a frame is
+ * no proof of life. The worker touches the row every 5 seconds instead
+ * (worker/src/linkedin/window-pass.ts), and 20 seconds of silence means it is
+ * gone: input sent then would wait in a table for a replay that never comes,
+ * and it may be a password.
+ */
+export const WINDOW_QUIET_SECONDS = 20;
+
+/** Whether the worker behind a live window was heard from recently enough. */
+export function isWindowAnswering(updatedAt: Date, now = new Date()): boolean {
+  return now.getTime() - updatedAt.getTime() <= WINDOW_QUIET_SECONDS * 1000;
+}
+
 /** The keys a login form needs. Anything else is a way to drive a browser. */
 export const WINDOW_KEYS = [
   "Enter",
