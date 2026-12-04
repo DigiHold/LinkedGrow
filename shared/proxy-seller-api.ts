@@ -67,7 +67,7 @@ export function orderBody(countryId: string | number, periodId: string, quantity
 }
 
 /** A renewal of addresses already owned, paid from the balance. */
-export function prolongBody(ids: Array<string | number>, periodId: string) {
+export function prolongBody(ids: string[], periodId: string) {
   return { ids, periodId, coupon: "", paymentId: "balance" };
 }
 

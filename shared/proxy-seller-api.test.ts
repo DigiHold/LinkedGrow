@@ -46,9 +46,15 @@ test("an order body pays from the balance, for an ISP address, with its own logi
   });
 });
 
-test("a renewal body pays from the balance too", () => {
-  assert.deepEqual(prolongBody([38598894], "1m"), {
-    ids: [38598894],
+/**
+ * API v2 lists each address with an `id` that is a hex string. The renewal used
+ * to send Number(id), which is NaN, and the supplier answered "IP not found":
+ * checked live on 2026-12-04 against the address bought that day, where the id
+ * sent unchanged priced the renewal at $2.60. So the id goes out as it came in.
+ */
+test("a renewal body sends the supplier's id unchanged and pays from the balance", () => {
+  assert.deepEqual(prolongBody(["6b12f533ffa0c91799f8ff07"], "1m"), {
+    ids: ["6b12f533ffa0c91799f8ff07"],
     periodId: "1m",
     coupon: "",
     paymentId: "balance",

@@ -25,3 +25,8 @@ test("the credit is taken before the renewal is paid and given back if it fails"
   assert.ok(take > 0 && take < make, "the credit is not taken before the renewal is paid");
   assert.ok(giveBack > make, "a renewal that failed keeps the credit it took");
 });
+
+test("the renewal sends the supplier's address id as it came, never through Number()", () => {
+  assert.doesNotMatch(src, /Number\(item\.id\)/, "a v2 id is a hex string and Number() makes it NaN");
+  assert.match(src, /prolongBody\(\[String\(item\.id\)\], PERIOD\)/, "the renewal does not send the supplier's id");
+});

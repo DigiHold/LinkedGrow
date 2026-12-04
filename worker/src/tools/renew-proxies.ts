@@ -173,7 +173,7 @@ export async function renewProxiesPass(): Promise<RenewSummary> {
     const check = await call<{ warning?: string; total?: number; balance?: number }>(
       "POST",
       "prolong/calc/isp",
-      prolongBody([Number(item.id)], PERIOD)
+      prolongBody([String(item.id)], PERIOD)
     );
     if (check?.warning) {
       alerts.push(`Order ${ref} (${item.ip}): renewal refused, "${check.warning}", ${daysLeft} days left. Balance $${check?.balance ?? "?"}.`);
@@ -190,7 +190,7 @@ export async function renewProxiesPass(): Promise<RenewSummary> {
       continue;
     }
     try {
-      await call("POST", "prolong/make/isp", prolongBody([Number(item.id)], PERIOD));
+      await call("POST", "prolong/make/isp", prolongBody([String(item.id)], PERIOD));
     } catch (error) {
       if (byCredit) await giveBackAddressCredit(String(row.owner_id));
       throw error;
