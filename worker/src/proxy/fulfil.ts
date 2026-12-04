@@ -442,7 +442,9 @@ async function fulfil(row: { id: string; country: string; providerRef: string })
  * one bought for it, and on 2026-12-04 five of the eleven waiting rows were
  * exactly that, queued ahead of two paying customers. A row whose order is
  * already paid is always finished, because its money has left either way. A
- * self hosted instance bills nobody, so there every waiting row is served.
+ * row whose LinkedIn account was deleted while it waited is never bought: no
+ * account could use the address. A self hosted instance bills nobody, so
+ * there every waiting row that still has its account is served.
  */
 export async function pendingToFulfil(
   edition = EDITION
@@ -454,7 +456,7 @@ export async function pendingToFulfil(
        LEFT JOIN users u ON u.id = COALESCE(la.workspace_id, pa.workspace_id)
       WHERE pa.status = 'ordering'
         AND (COALESCE(pa.provider_ref, '') != ''
-             OR (1 ${renewClause(edition)}))
+             OR (pa.linkedin_account_id IS NOT NULL ${renewClause(edition)}))
       ORDER BY pa.created_at
       LIMIT 25`
   );

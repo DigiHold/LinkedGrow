@@ -62,6 +62,24 @@ test("only an account that still pays gets an address bought for it", async () =
   assert.equal((await pendingToFulfil("self-hosted")).length, 5);
 });
 
+/**
+ * A Pro customer deleted his LinkedIn account on 2026-12-01 while its address
+ * was still waiting, and the waiting row stayed behind with nobody attached.
+ * Buying for it would pay for an address no account can use.
+ */
+test("a waiting row whose LinkedIn account is gone is never bought", async () => {
+  await freshDb();
+  await db().execute(`INSERT INTO users (id, stripe_subscription_id) VALUES ('subscriber', 'sub_1')`);
+  await db().execute({
+    sql: `INSERT INTO proxy_allocations (id, workspace_id, country, provider_ref, status, linkedin_account_id, created_at)
+          VALUES ('orphan', 'subscriber', 'US', NULL, 'ordering', NULL, 1)`,
+    args: [],
+  });
+  await waiting("kept", "subscriber", 2);
+  const rows = await pendingToFulfil("cloud");
+  assert.deepEqual(rows.map((r) => r.id), ["kept"]);
+});
+
 test("an order that was already paid is still finished, whoever owns it now", async () => {
   // Its money has left: the only thing left to do is collect the address.
   await freshDb();
