@@ -36,6 +36,7 @@ import { isCloud } from "@/lib/edition";
 import { ADDRESS_CREDIT_PACKS, EXTRA_AGENT_PRICE, isUnlimitedQuota, UPGRADE_PATH } from "@/lib/plans";
 import { cn } from "@/lib/utils";
 import { ChallengePrompt } from "./challenge-prompt";
+import { WindowLoginDialog } from "./remote-login-window";
 
 /**
  * A section that stays out of the way until somebody wants it.
@@ -102,6 +103,8 @@ export interface LinkedInAccount {
   challengeState: string;
   warmupStartedAt: string | null;
   dailyInviteCap: number;
+  /** `window` when its owner signs in on LinkedIn's own page, with no password stored. */
+  loginMethod?: "password" | "window";
   agentCount: number;
 }
 
@@ -151,6 +154,9 @@ export function useLinkedInAccounts() {
      than by plan, so the panel offers credits to it instead of a trial. */
   const [lifetime, setLifetime] = useState(false);
   const [addressCredits, setAddressCredits] = useState(0);
+  /* How a new account connects here: the form, or the remote login window
+     for an AppSumo workspace (src/lib/remote-login.ts). */
+  const [loginMethod, setLoginMethod] = useState<"password" | "window">("password");
 
   const load = useCallback(async () => {
     try {
@@ -164,6 +170,7 @@ export function useLinkedInAccounts() {
       setSubscribed(data.subscribed !== false);
       setLifetime(data.lifetime === true);
       setAddressCredits(Number(data.addressCredits ?? 0));
+      setLoginMethod(data.loginMethod === "window" ? "window" : "password");
       if (agentsRes.ok) {
         const agentData = await agentsRes.json();
         setQuota(agentData.quota?.limit ?? 0);
@@ -188,6 +195,7 @@ export function useLinkedInAccounts() {
     billingInterval,
     lifetime,
     addressCredits,
+    loginMethod,
     error,
     reload: load,
   };
@@ -249,9 +257,12 @@ export function LinkedInAccountsPanel({
     billingInterval,
     lifetime,
     addressCredits,
+    loginMethod,
     error,
     reload,
   } = useLinkedInAccounts();
+  /** The window account being signed in again, when its window is open. */
+  const [signingInAgain, setSigningInAgain] = useState<string | null>(null);
   /** Cloud only: a lifetime licence buys months of address, never a plan trial. */
   const paysByCredit = isCloud() && lifetime;
   const [buyingMonths, setBuyingMonths] = useState<number | null>(null);
@@ -421,9 +432,27 @@ export function LinkedInAccountsPanel({
                     // the generic paragraph below is about a first connection.
                     <p className="mt-1.5 text-[12px] leading-relaxed text-slate-500 dark:text-slate-400">
                       {account.statusReason ??
-                        `Nothing to do here: we prepare a dedicated connection and sign in for you, which takes a few minutes. If LinkedIn wants a verification, a prompt appears right here on this page.`}
+                        (account.loginMethod === "window"
+                          ? "Waiting for you to sign in to LinkedIn in the sign in window."
+                          : `Nothing to do here: we prepare a dedicated connection and sign in for you, which takes a few minutes. If LinkedIn wants a verification, a prompt appears right here on this page.`)}
                     </p>
                   )}
+                  {/* A window account has no password, so nothing signs it in
+                      but its owner. The button is the only way back. */}
+                  {mode === "manage" &&
+                    account.loginMethod === "window" &&
+                    account.status !== "active" &&
+                    account.status !== "restricted" && (
+                      <Button
+                        className="mt-2"
+                        onClick={() => setSigningInAgain(account.id)}
+                        size="sm"
+                        type="button"
+                        variant="outline"
+                      >
+                        Sign in to LinkedIn
+                      </Button>
+                    )}
                 </div>
 
                 {mode === "pick" ? (
@@ -578,10 +607,26 @@ export function LinkedInAccountsPanel({
         </div>
       )}
 
-      <ConnectLinkedInDialog
+      {loginMethod === "window" ? (
+        <WindowLoginDialog
+          onConnected={(id) => afterChange(id)}
+          onOpenChange={setConnecting}
+          open={connecting}
+        />
+      ) : (
+        <ConnectLinkedInDialog
+          onConnected={(id) => afterChange(id)}
+          onOpenChange={setConnecting}
+          open={connecting}
+        />
+      )}
+      <WindowLoginDialog
         onConnected={(id) => afterChange(id)}
-        onOpenChange={setConnecting}
-        open={connecting}
+        onOpenChange={(next) => {
+          if (!next) setSigningInAgain(null);
+        }}
+        open={signingInAgain !== null}
+        reconnectId={signingInAgain}
       />
       {isCloud() && (
         <ExtraAgentDialog
