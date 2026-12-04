@@ -1,9 +1,11 @@
 // Transactional email: one seam, the provider chosen by the edition.
 //
-// The cloud keeps sending through Brevo from its environment. A self hosted
-// instance sends through whatever its settings name: Brevo, Resend, an SMTP
-// server, or nothing at all, which is the default and stays silent.
+// The cloud sends through Resend when RESEND_API_KEY is set and through Brevo
+// otherwise (see cloud-transport.ts). A self hosted instance sends through
+// whatever its settings name: Brevo, Resend, an SMTP server, or nothing at
+// all, which is the default and stays silent.
 import { isCloud } from "@/lib/edition";
+import { cloudTransportFrom } from "./cloud-transport";
 import { getInstanceSettings, instanceSecrets } from "@/lib/instance-settings";
 import {
   buildBrevoRequest,
@@ -45,10 +47,11 @@ function skipped() {
 
 async function resolveTransport(): Promise<Transport> {
   if (isCloud()) {
-    const apiKey = process.env.BREVO_API_KEY;
-    if (!apiKey) throw new Error("BREVO_API_KEY is not configured");
-    const address = process.env.FROM_EMAIL || "noreply@linkedgrow.ai";
-    return { kind: "brevo", apiKey, from: { name: "LinkedGrow", address } };
+    return cloudTransportFrom({
+      RESEND_API_KEY: process.env.RESEND_API_KEY,
+      BREVO_API_KEY: process.env.BREVO_API_KEY,
+      FROM_EMAIL: process.env.FROM_EMAIL,
+    });
   }
 
   const settings = await getInstanceSettings();
