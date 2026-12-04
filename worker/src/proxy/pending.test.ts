@@ -1,0 +1,85 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createClient } from "@libsql/client";
+import { db, setDbForTests } from "../db.ts";
+import { nextAttemptAfter, pendingToFulfil } from "./fulfil.ts";
+
+async function freshDb(): Promise<void> {
+  setDbForTests(createClient({ url: ":memory:" }));
+  await db().batch([
+    `CREATE TABLE users (
+       id TEXT PRIMARY KEY, plan TEXT NOT NULL DEFAULT 'free',
+       stripe_subscription_id TEXT, is_lifetime_deal INTEGER NOT NULL DEFAULT 0,
+       is_admin INTEGER NOT NULL DEFAULT 0, deal_expires_at INTEGER)`,
+    `CREATE TABLE linkedin_accounts (id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL)`,
+    `CREATE TABLE proxy_allocations (
+       id TEXT PRIMARY KEY, workspace_id TEXT, country TEXT NOT NULL,
+       provider_ref TEXT, status TEXT NOT NULL, linkedin_account_id TEXT,
+       created_at INTEGER NOT NULL)`,
+  ]);
+}
+
+async function waiting(id: string, user: string, createdAt: number, providerRef: string | null = null) {
+  await db().execute({
+    sql: `INSERT INTO linkedin_accounts (id, workspace_id) VALUES (?, ?)`,
+    args: [`acct-${id}`, user],
+  });
+  await db().execute({
+    sql: `INSERT INTO proxy_allocations (id, workspace_id, country, provider_ref, status, linkedin_account_id, created_at)
+          VALUES (?, ?, 'FR', ?, 'ordering', ?, ?)`,
+    args: [id, user, providerRef, `acct-${id}`, createdAt],
+  });
+}
+
+/**
+ * On 2026-12-04, 5 of the 11 addresses waiting to be bought belonged to
+ * accounts that no longer paid. The pass bought in creation order with no
+ * other test, so the $20 just put on the supplier balance would have gone to
+ * them first, before the 2 paying customers behind them in the queue.
+ */
+test("only an account that still pays gets an address bought for it", async () => {
+  await freshDb();
+  const now = Math.floor(Date.now() / 1000);
+  await db().batch([
+    `INSERT INTO users (id, stripe_subscription_id) VALUES ('subscriber', 'sub_1')`,
+    `INSERT INTO users (id, is_lifetime_deal) VALUES ('lifetime', 1)`,
+    `INSERT INTO users (id) VALUES ('cancelled')`,
+    { sql: `INSERT INTO users (id, deal_expires_at) VALUES ('deal', ?)`, args: [now + 86_400] },
+    { sql: `INSERT INTO users (id, deal_expires_at) VALUES ('deal-over', ?)`, args: [now - 86_400] },
+  ]);
+  await waiting("a-cancelled", "cancelled", 1);
+  await waiting("b-subscriber", "subscriber", 2);
+  await waiting("c-lifetime", "lifetime", 3);
+  await waiting("d-deal", "deal", 4);
+  await waiting("e-deal-over", "deal-over", 5);
+
+  const rows = await pendingToFulfil("cloud");
+  assert.deepEqual(
+    rows.map((r) => r.id),
+    ["b-subscriber", "c-lifetime", "d-deal"]
+  );
+  // A self hosted instance bills nobody: everything waiting is its operator's.
+  assert.equal((await pendingToFulfil("self-hosted")).length, 5);
+});
+
+test("an order that was already paid is still finished, whoever owns it now", async () => {
+  // Its money has left: the only thing left to do is collect the address.
+  await freshDb();
+  await db().execute(`INSERT INTO users (id) VALUES ('cancelled')`);
+  await waiting("paid", "cancelled", 1, "5141348");
+  const rows = await pendingToFulfil("cloud");
+  assert.deepEqual(rows.map((r) => [r.id, r.providerRef]), [["paid", "5141348"]]);
+});
+
+/**
+ * The same pass failed 42,059 times in 24 hours after v1 was switched off,
+ * every attempt a call to the supplier. A row that fails waits longer each
+ * time, up to half an hour, and a success clears it.
+ */
+test("a row that keeps failing is tried less and less often", () => {
+  const now = 1_000_000;
+  assert.equal(nextAttemptAfter(1, now), now + 60_000);
+  assert.equal(nextAttemptAfter(2, now), now + 120_000);
+  assert.equal(nextAttemptAfter(3, now), now + 240_000);
+  assert.equal(nextAttemptAfter(20, now), now + 30 * 60_000);
+});

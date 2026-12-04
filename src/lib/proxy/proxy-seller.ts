@@ -5,6 +5,17 @@ import {
   type ProxyProvider,
   type ProxyQuote,
 } from "./provider";
+import {
+  ALPHA3_TO_ALPHA2,
+  PROXY_SELLER_BASE,
+  alpha3Of,
+  countryIdFor,
+  orderBody,
+  prolongBody,
+  readEnvelope,
+  supplierDate,
+  type ReferenceList,
+} from "@shared/proxy-seller-api.ts";
 
 /**
  * Proxy-Seller, our first supplier of dedicated ISP addresses.
@@ -28,8 +39,6 @@ import {
  * fail from anywhere unexpected.
  */
 
-const BASE = "https://proxy-seller.com/personal/api/v1";
-const PAY_FROM_BALANCE = 1;
 /** Their rate limit is 60 requests a minute, which we stay far below. */
 const TIMEOUT_MS = 30_000;
 
@@ -57,34 +66,6 @@ async function ipv4Dispatcher(): Promise<unknown> {
   return dispatcher;
 }
 
-interface Envelope<T> {
-  status?: string;
-  data?: T;
-  errors?: Array<{ message?: string }>;
-}
-
-/**
- * Their ISP reference list, read from the live API on 2026-07-30 rather than
- * assumed: `data.items` is an object with three arrays, countries are keyed by
- * **alpha3** rather than the two-letter code the rest of the product uses, and
- * periods are string ids like "1m" rather than a number of days.
- */
-interface ReferenceList {
-  items?: {
-    country?: Array<{ id?: number; name?: string; alpha3?: string }>;
-    period?: Array<{ id?: string; name?: string }>;
-  };
-}
-
-/** Their alpha3 to the ISO 3166-1 alpha-2 the product speaks. Only the 24
- *  countries they actually carry, so an unknown code is a catalogue change we
- *  want to notice rather than paper over. */
-const ALPHA3_TO_ALPHA2: Record<string, string> = {
-  USA: "US", AUT: "AT", BRA: "BR", CAN: "CA", CZE: "CZ", GBR: "GB",
-  FRA: "FR", DEU: "DE", HKG: "HK", IND: "IN", ISR: "IL", ITA: "IT",
-  JPN: "JP", LVA: "LV", NLD: "NL", POL: "PL", ROU: "RO", SGP: "SG",
-  KOR: "KR", ESP: "ES", TWN: "TW", THA: "TH", TUR: "TR", UKR: "UA",
-};
 
 /** Their period ids, and roughly how many days each is worth, so a caller can
  *  ask for a term in days without knowing their vocabulary. */
@@ -150,7 +131,7 @@ export class ProxySellerProvider implements ProxyProvider {
     const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
     try {
       const agent = await ipv4Dispatcher();
-      const response = await fetch(`${BASE}/${this.apiKey}/${path}`, {
+      const response = await fetch(`${PROXY_SELLER_BASE}/${this.apiKey}/${path}`, {
         method,
         headers: { "Content-Type": "application/json" },
         body: body === undefined ? undefined : JSON.stringify(body),
@@ -158,28 +139,14 @@ export class ProxySellerProvider implements ProxyProvider {
         ...(agent ? { dispatcher: agent } : {}),
       } as RequestInit);
       const text = await response.text();
-      let parsed: Envelope<T>;
       try {
-        parsed = JSON.parse(text) as Envelope<T>;
-      } catch {
+        return readEnvelope<T>(text, response.status, path);
+      } catch (error) {
         throw new ProxyProviderError(
-          `Non-JSON response from ${path} (HTTP ${response.status})`,
+          error instanceof Error ? error.message : `Rejected by ${path}`,
           this.name
         );
       }
-      if (parsed.errors?.length) {
-        throw new ProxyProviderError(
-          parsed.errors[0]?.message ?? `Rejected by ${path}`,
-          this.name
-        );
-      }
-      if (!response.ok) {
-        throw new ProxyProviderError(
-          `HTTP ${response.status} from ${path}`,
-          this.name
-        );
-      }
-      return (parsed.data ?? (parsed as unknown)) as T;
     } catch (error) {
       if (error instanceof ProxyProviderError) throw error;
       throw new ProxyProviderError(`Request to ${path} failed`, this.name, error);
@@ -188,9 +155,10 @@ export class ProxySellerProvider implements ProxyProvider {
     }
   }
 
-  /** Their reference list keys countries and periods by opaque numeric ids, so
-   *  every order has to resolve them first. Cached per process because the
-   *  catalogue changes on the order of months, not minutes. */
+  /** Their reference list keys countries by their own ids (an alpha3 string
+   *  since API v2) and periods by ids like "1m", so every order resolves them
+   *  first. Cached per process because the catalogue changes on the order of
+   *  months, not minutes. */
   private reference: Promise<ReferenceList> | null = null;
 
   private referenceList(): Promise<ReferenceList> {
@@ -202,7 +170,7 @@ export class ProxySellerProvider implements ProxyProvider {
     const list = await this.referenceList();
     const out: ProviderCountry[] = [];
     for (const row of list.items?.country ?? []) {
-      const code = ALPHA3_TO_ALPHA2[(row.alpha3 ?? "").toUpperCase()];
+      const code = ALPHA3_TO_ALPHA2[alpha3Of(row)];
       if (!code) continue;
       out.push({
         code,
@@ -219,13 +187,11 @@ export class ProxySellerProvider implements ProxyProvider {
   private async ids(
     country: string,
     days: number
-  ): Promise<{ countryId: number; periodId: string }> {
+  ): Promise<{ countryId: string | number; periodId: string }> {
     const list = await this.referenceList();
     const wanted = country.toUpperCase();
-    const row = (list.items?.country ?? []).find(
-      (c) => ALPHA3_TO_ALPHA2[(c.alpha3 ?? "").toUpperCase()] === wanted
-    );
-    if (!row?.id) {
+    const countryId = countryIdFor(list, wanted);
+    if (countryId === null) {
       throw new ProxyProviderError(`No ISP stock listed for ${wanted}`, this.name);
     }
     // The shortest term at or above what was asked for, so a 30-day request
@@ -239,24 +205,12 @@ export class ProxySellerProvider implements ProxyProvider {
     if (!chosen) {
       throw new ProxyProviderError("No rental period on offer", this.name);
     }
-    return { countryId: Number(row.id), periodId: chosen.id };
+    return { countryId, periodId: chosen.id };
   }
 
-  private payload(countryId: number, periodId: string, quantity: number) {
-    return {
-      paymentId: PAY_FROM_BALANCE,
-      // Fresh credentials per order, so no two addresses share a login.
-      generateAuth: "Y",
-      countryId,
-      periodId,
-      quantity,
-      authorization: "",
-      coupon: "",
-      // Their API rejects an empty one with "Set [customTargetName]", and the
-      // label shows up in their dashboard, so it may as well say what these
-      // addresses are for.
-      customTargetName: "LinkedIn",
-    };
+  private payload(countryId: string | number, periodId: string, quantity: number) {
+    // Fresh credentials per order (generateAuth), paid from the balance.
+    return orderBody(countryId, periodId, quantity);
   }
 
   async quote(country: string, quantity: number, days: number): Promise<ProxyQuote> {
@@ -320,7 +274,7 @@ export class ProxySellerProvider implements ProxyProvider {
     if (!host || !port) {
       throw new ProxyProviderError("Address row missing host or port", this.name);
     }
-    const end = row.date_end ? new Date(row.date_end.replace(" ", "T")) : null;
+    const end = supplierDate(row.date_end);
     return {
       ref: String(row.id ?? ""),
       host,
@@ -346,24 +300,14 @@ export class ProxySellerProvider implements ProxyProvider {
     const country = (row.country ?? "").toUpperCase().slice(0, 2);
     const { periodId } = await this.ids(country, days);
 
-    const check = await this.call<CalcResult>("POST", "prolong/calc/isp", {
-      ids: [ref],
-      periodId,
-      coupon: "",
-    });
+    const check = await this.call<CalcResult>("POST", "prolong/calc/isp", prolongBody([ref], periodId));
     if (check.warning) throw new ProxyProviderError(check.warning, this.name);
 
-    await this.call<OrderResult>("POST", "prolong/make/isp", {
-      ids: [ref],
-      periodId,
-      coupon: "",
-    });
+    await this.call<OrderResult>("POST", "prolong/make/isp", prolongBody([ref], periodId));
 
     const after = await this.call<ProxyList>("GET", "proxy/list/isp");
     const updated = (after.items ?? []).find((r) => String(r.id) === String(ref));
-    const end = updated?.date_end
-      ? new Date(updated.date_end.replace(" ", "T"))
-      : null;
+    const end = supplierDate(updated?.date_end);
     return end && !Number.isNaN(end.getTime())
       ? end
       : new Date(Date.now() + days * 86_400_000);

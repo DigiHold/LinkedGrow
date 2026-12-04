@@ -3,6 +3,7 @@ import { EDITION } from "../edition.ts";
 import { log } from "../logger.ts";
 import { call } from "../proxy/fulfil.ts";
 import { notifyOps } from "../notify.ts";
+import { prolongBody, supplierDate } from "../../../shared/proxy-seller-api.ts";
 
 /**
  * The daily renewal of the dedicated addresses, and the only thing in the
@@ -62,12 +63,8 @@ export interface RenewSummary {
   alerts: string[];
 }
 
-/** Their dates are DD.MM.YYYY. */
-function parseEnd(value: string | undefined): Date | null {
-  const m = /^(\d{2})\.(\d{2})\.(\d{4})$/.exec(value ?? "");
-  if (!m) return null;
-  return new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1]), 23, 59, 59);
-}
+/** Their dates are DD.MM.YYYY, read in one place for the worker and the app. */
+const parseEnd = supplierDate;
 
 async function heartbeat(summary: unknown): Promise<void> {
   await db().execute({
@@ -171,14 +168,14 @@ export async function renewProxiesPass(): Promise<RenewSummary> {
     const check = await call<{ warning?: string; total?: number; balance?: number }>(
       "POST",
       "prolong/calc/isp",
-      { ids: [Number(item.id)], periodId: PERIOD, coupon: "" }
+      prolongBody([Number(item.id)], PERIOD)
     );
     if (check?.warning) {
       alerts.push(`Order ${ref} (${item.ip}): renewal refused, "${check.warning}", ${daysLeft} days left. Balance $${check?.balance ?? "?"}.`);
       continue;
     }
 
-    await call("POST", "prolong/make/isp", { ids: [Number(item.id)], periodId: PERIOD, coupon: "" });
+    await call("POST", "prolong/make/isp", prolongBody([Number(item.id)], PERIOD));
 
     // Read back and verify the two things the customer actually depends on:
     // the same IP, and a later end.

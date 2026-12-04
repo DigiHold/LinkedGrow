@@ -48,7 +48,7 @@ test("a row that has already paid is never bought a second time", () => {
   );
   assert.match(
     src,
-    /COALESCE\(provider_ref, ''\) AS provider_ref/,
+    /COALESCE\((pa\.)?provider_ref, ''\) AS provider_ref/,
     "the loader does not read the order id back, so the guard can never see it"
   );
 });

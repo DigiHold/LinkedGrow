@@ -1,8 +1,17 @@
-import { db } from "../db.ts";
+import { db, renewClause } from "../db.ts";
+import { EDITION } from "../edition.ts";
 import { log, logError } from "../logger.ts";
 import { decryptSecret } from "../crypto.ts";
 import { requireEnv } from "../config.ts";
 import { instance } from "../instance.ts";
+import {
+  PROXY_SELLER_BASE,
+  countryIdFor,
+  orderBody,
+  readEnvelope,
+  supplierDate,
+  type ReferenceList,
+} from "../../../shared/proxy-seller-api.ts";
 
 /**
  * Buying the addresses the dashboard asked for.
@@ -26,16 +35,9 @@ import { instance } from "../instance.ts";
  * first on every attempt.
  */
 
-const BASE = "https://proxy-seller.com/personal/api/v1";
-const PAY_FROM_BALANCE = 1;
 const TERM_DAYS = 30;
 /** Below this the fleet is one order away from failing in front of a customer. */
 const LOW_BALANCE_USD = 15;
-
-interface Envelope<T> {
-  data?: T;
-  errors?: Array<{ message?: string }>;
-}
 
 /**
  * Every call leaves over IPv4. Node prefers IPv6 on dual-stack hosts, and this
@@ -58,55 +60,27 @@ export async function call<T>(method: "GET" | "POST", path: string, body?: unkno
   const key = (await instance()).proxySellerKey;
   if (!key) throw new Error("No proxy supplier key is configured");
   const agent = await ipv4();
-  const response = await fetch(`${BASE}/${key}/${path}`, {
+  const response = await fetch(`${PROXY_SELLER_BASE}/${key}/${path}`, {
     method,
     headers: { "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
     signal: AbortSignal.timeout(30_000),
     ...(agent ? { dispatcher: agent } : {}),
   } as RequestInit);
-  const parsed = (await response.json()) as Envelope<T>;
-  if (parsed.errors?.length) {
-    throw new Error(parsed.errors[0]?.message ?? `Rejected by ${path}`);
-  }
-  return parsed.data as T;
+  return readEnvelope<T>(await response.text(), response.status, path);
 }
 
-const ALPHA2_TO_ID: Record<string, number> = {};
+/** Their catalogue changes on the order of months, so it is read once per process. */
+let reference: Promise<ReferenceList> | null = null;
 
-async function countryId(alpha2: string): Promise<number> {
-  if (Object.keys(ALPHA2_TO_ID).length === 0) {
-    const A3: Record<string, string> = {
-      USA: "US", AUT: "AT", BRA: "BR", CAN: "CA", CZE: "CZ", GBR: "GB",
-      FRA: "FR", DEU: "DE", HKG: "HK", IND: "IN", ISR: "IL", ITA: "IT",
-      JPN: "JP", LVA: "LV", NLD: "NL", POL: "PL", ROU: "RO", SGP: "SG",
-      KOR: "KR", ESP: "ES", TWN: "TW", THA: "TH", TUR: "TR", UKR: "UA",
-    };
-    const ref = await call<{
-      items?: { country?: Array<{ id?: number; alpha3?: string }> };
-    }>("GET", "reference/list/isp");
-    for (const row of ref.items?.country ?? []) {
-      const code = A3[(row.alpha3 ?? "").toUpperCase()];
-      if (code && row.id) ALPHA2_TO_ID[code] = row.id;
-    }
-  }
-  const id = ALPHA2_TO_ID[alpha2.toUpperCase()];
-  if (!id) throw new Error(`No ISP stock listed for ${alpha2}`);
+async function countryId(alpha2: string): Promise<string | number> {
+  reference ??= call<ReferenceList>("GET", "reference/list/isp").catch((error: unknown) => {
+    reference = null;
+    throw error;
+  });
+  const id = countryIdFor(await reference, alpha2);
+  if (id === null) throw new Error(`No ISP stock listed for ${alpha2}`);
   return id;
-}
-
-function payload(id: number, quantity: number) {
-  return {
-    paymentId: PAY_FROM_BALANCE,
-    generateAuth: "Y",
-    countryId: id,
-    periodId: "1m",
-    quantity,
-    authorization: "",
-    coupon: "",
-    // Their API rejects an empty one outright.
-    customTargetName: "LinkedIn",
-  };
 }
 
 export interface ProxyRow {
@@ -353,11 +327,11 @@ async function fulfil(row: { id: string; country: string; providerRef: string })
     const calc = await call<{ warning?: string; total?: number }>(
       "POST",
       "order/calc",
-      payload(id, 1)
+      orderBody(id, "1m", 1)
     );
     if (calc.warning) throw new Error(calc.warning);
 
-    const order = await call<{ orderId?: number }>("POST", "order/make", payload(id, 1));
+    const order = await call<{ orderId?: number }>("POST", "order/make", orderBody(id, "1m", 1));
     if (!order.orderId) throw new Error("Order returned no id");
 
     // Written down immediately, before the address lookup, the exit check or
@@ -422,7 +396,7 @@ async function fulfil(row: { id: string; country: string; providerRef: string })
     });
   }
 
-  const end = mine.date_end ? new Date(String(mine.date_end).replace(" ", "T")) : null;
+  const end = supplierDate(mine.date_end);
   await db().execute({
     sql: `UPDATE proxy_allocations
              SET host = ?, port = ?, username_encrypted = ?, password_encrypted = ?,
@@ -461,6 +435,54 @@ async function fulfil(row: { id: string; country: string; providerRef: string })
 }
 
 /**
+ * The waiting rows this pass may spend money on, oldest first.
+ *
+ * Only for a workspace that still pays, by the same rule the renewal pass
+ * uses: an account that cancelled while its address was waiting must not have
+ * one bought for it, and on 2026-12-04 five of the eleven waiting rows were
+ * exactly that, queued ahead of two paying customers. A row whose order is
+ * already paid is always finished, because its money has left either way. A
+ * self hosted instance bills nobody, so there every waiting row is served.
+ */
+export async function pendingToFulfil(
+  edition = EDITION
+): Promise<Array<{ id: string; country: string; providerRef: string }>> {
+  const { rows } = await db().execute(
+    `SELECT pa.id, pa.country, COALESCE(pa.provider_ref, '') AS provider_ref
+       FROM proxy_allocations pa
+       LEFT JOIN linkedin_accounts la ON la.id = pa.linkedin_account_id
+       LEFT JOIN users u ON u.id = COALESCE(la.workspace_id, pa.workspace_id)
+      WHERE pa.status = 'ordering'
+        AND (COALESCE(pa.provider_ref, '') != ''
+             OR (1 ${renewClause(edition)}))
+      ORDER BY pa.created_at
+      LIMIT 25`
+  );
+  return rows.map((r) => ({
+    id: String(r.id),
+    country: String(r.country),
+    providerRef: String(r.provider_ref ?? ""),
+  }));
+}
+
+/** Half an hour at most between two tries of the same row. */
+const MAX_BACKOFF_MS = 30 * 60_000;
+
+/**
+ * When a row that has failed this many times in a row may be tried again.
+ *
+ * The pass runs every few seconds, and after v1 was switched off it failed
+ * 42,059 times in 24 hours, every attempt a call to the supplier. A minute
+ * after the first failure, doubling each time, half an hour at most.
+ */
+export function nextAttemptAfter(failures: number, now: number): number {
+  return now + Math.min(60_000 * 2 ** Math.max(0, failures - 1), MAX_BACKOFF_MS);
+}
+
+/** In memory on purpose: a restart is a fair moment to try everything again. */
+const backoff = new Map<string, { failures: number; next: number }>();
+
+/**
  * One pass over everything the dashboard asked for.
  *
  * Called from the worker loop before agents run, so an account that connected a
@@ -469,25 +491,22 @@ async function fulfil(row: { id: string; country: string; providerRef: string })
 export async function fulfilPendingAllocations(): Promise<void> {
   if (!(await instance()).proxySellerKey) return;
 
-  const { rows } = await db().execute(
-    `SELECT id, country, COALESCE(provider_ref, '') AS provider_ref
-       FROM proxy_allocations
-      WHERE status = 'ordering'
-      ORDER BY created_at
-      LIMIT 5`
-  );
+  const now = Date.now();
+  const rows = (await pendingToFulfil())
+    .filter((r) => (backoff.get(r.id)?.next ?? 0) <= now)
+    .slice(0, 5);
   if (rows.length === 0) return;
 
-  const paid = rows.filter((r) => String(r.provider_ref ?? "")).length;
+  const paid = rows.filter((r) => r.providerRef).length;
   log("addresses to set up", { waiting: rows.length, alreadyPaid: paid });
 
-  for (const row of rows) {
-    const id = String(row.id);
-    const country = String(row.country);
-    const providerRef = String(row.provider_ref ?? "");
+  for (const { id, country, providerRef } of rows) {
     try {
       await fulfil({ id, country, providerRef });
+      backoff.delete(id);
     } catch (error) {
+      const failures = (backoff.get(id)?.failures ?? 0) + 1;
+      backoff.set(id, { failures, next: nextAttemptAfter(failures, Date.now()) });
       // Left as `ordering` on purpose: the customer sees an address being set
       // up rather than nothing, and the next pass tries again. It cannot buy
       // twice, because the order id is written down the moment it exists.
