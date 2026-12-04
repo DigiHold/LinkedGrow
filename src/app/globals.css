@@ -42,12 +42,9 @@
   --color-v3-line2-d: #27374b;
   --color-v3-wash-d: #0f1e35;
 
-  /* The prototype's four faces, spelled exactly as the stylesheet spelled them
-     so the conversion cannot change which one a browser picks. */
-  --font-v3-display: "Host Grotesk", sans-serif;
-  --font-v3-sans: "Instrument Sans", sans-serif;
+  /* The prototype's mono face, spelled exactly as the stylesheet spelled it.
+     Its three other faces are in the @theme inline block below. */
   --font-v3-mono: "Geist Mono", monospace;
-  --font-v3-hand: "Caveat", cursive;
 
   --ease-v3: cubic-bezier(0.2, 0.7, 0.3, 1);
 
@@ -65,6 +62,18 @@
   --animate-v3-live: v3-live 3.4s ease-in-out infinite;
   --animate-v3-ripple: v3-ripple 0.55s cubic-bezier(0.2, 0.7, 0.3, 1) forwards;
   --animate-v3-featured: v3-featured 24s linear infinite;
+}
+
+/* The prototype's display, sans and hand faces, read from the variables the
+   root layout's next/font/local fonts set on <body>. A local font is named
+   after its variable in layout.tsx, so the family names "Host Grotesk",
+   "Instrument Sans" and "Caveat" no longer exist on the page. inline makes the
+   utility carry var(--font-grotesk) itself, resolved on the element, where
+   <body> has already defined it; a token on :root would resolve it too early. */
+@theme inline {
+  --font-v3-display: var(--font-grotesk), sans-serif;
+  --font-v3-sans: var(--font-instrument), sans-serif;
+  --font-v3-hand: var(--font-hand), cursive;
 }
 
 @keyframes v3-float {
