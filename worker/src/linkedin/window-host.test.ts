@@ -1,6 +1,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { isLinkedInHost, shouldWriteFrame, isSignedInUrl } from "./window-host.ts";
+import {
+  WINDOW_EMAIL_MS,
+  WINDOW_EMAIL_RETRY_MS,
+  WINDOW_HEARTBEAT_MS,
+  WINDOW_SWEEP_MS,
+  isDue,
+  isLinkedInHost,
+  isSignedInUrl,
+  shouldWriteFrame,
+} from "./window-host.ts";
 
 /**
  * The streamed Chrome is a login window, not a browser. A link on LinkedIn's
@@ -42,4 +51,23 @@ test("the login form and its challenges are not signed in", () => {
   assert.equal(isSignedInUrl("https://www.linkedin.com/uas/login-submit"), false);
   assert.equal(isSignedInUrl("https://www.linkedin.com/authwall"), false);
   assert.equal(isSignedInUrl("https://www.google.com/"), false);
+});
+
+/**
+ * The sweep, the sign out emails and the heartbeat each run on their own clock
+ * inside a loop that turns every 2 seconds. Something never run is due at
+ * once, and nothing is due again before its interval has passed.
+ */
+test("a task is due once its interval has passed since it last ran", () => {
+  assert.equal(isDue(0, 1_000, 60_000), false);
+  assert.equal(isDue(0, 60_000, 60_000), true);
+  assert.equal(isDue(10_000, 69_999, 60_000), false);
+  assert.equal(isDue(undefined, 5, 60_000), true);
+});
+
+test("the window's clocks are the ones the review asked for", () => {
+  assert.equal(WINDOW_HEARTBEAT_MS, 5_000);
+  assert.ok(WINDOW_SWEEP_MS >= 30_000 && WINDOW_SWEEP_MS <= 60_000);
+  assert.equal(WINDOW_EMAIL_MS, 60_000);
+  assert.equal(WINDOW_EMAIL_RETRY_MS, 60 * 60 * 1000);
 });

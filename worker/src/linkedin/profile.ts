@@ -273,6 +273,44 @@ export async function readOwnProfile(page: Page): Promise<Profile | null> {
 }
 
 /**
+ * Writes a profile already read onto the account.
+ *
+ * Apart from ensureProfileCaptured for the sign in window, which reads the
+ * profile before the account turns active, to refuse a LinkedIn account the
+ * workspace already has (window-pass.ts), and should not read it twice.
+ */
+export async function saveProfile(accountId: string, profile: Profile): Promise<void> {
+  await db().execute({
+    sql: `UPDATE linkedin_accounts
+             SET profile_url = ?, profile_id = ?,
+                 full_name = COALESCE(?, full_name),
+                 headline = COALESCE(?, headline),
+                 avatar_url = COALESCE(?, avatar_url),
+                 maturity = ?, connections = ?,
+                 updated_at = ?
+           WHERE id = ?`,
+    args: [
+      profile.profileUrl,
+      profile.profileId,
+      profile.fullName,
+      profile.headline,
+      profile.avatarUrl,
+      profile.maturity,
+      profile.connections,
+      Math.floor(Date.now() / 1000),
+      accountId,
+    ],
+  });
+  log("account profile captured", {
+    accountId,
+    name: profile.fullName,
+    avatar: profile.avatarUrl ? "stored" : "none",
+    maturity: profile.maturity,
+    connections: profile.connections,
+  });
+}
+
+/**
  * Reads the profile and writes it onto the account, once.
  *
  * Called by anything that has a signed-in session: the agent pass, the publish
@@ -304,34 +342,7 @@ export async function ensureProfileCaptured(page: Page, accountId: string): Prom
 
     const profile = await readOwnProfile(page);
     if (!profile) return;
-    await db().execute({
-      sql: `UPDATE linkedin_accounts
-               SET profile_url = ?, profile_id = ?,
-                   full_name = COALESCE(?, full_name),
-                   headline = COALESCE(?, headline),
-                   avatar_url = COALESCE(?, avatar_url),
-                   maturity = ?, connections = ?,
-                   updated_at = ?
-             WHERE id = ?`,
-      args: [
-        profile.profileUrl,
-        profile.profileId,
-        profile.fullName,
-        profile.headline,
-        profile.avatarUrl,
-        profile.maturity,
-        profile.connections,
-        Math.floor(Date.now() / 1000),
-        accountId,
-      ],
-    });
-    log("account profile captured", {
-      accountId,
-      name: profile.fullName,
-      avatar: profile.avatarUrl ? "stored" : "none",
-      maturity: profile.maturity,
-      connections: profile.connections,
-    });
+    await saveProfile(accountId, profile);
   } catch (error) {
     // Never fatal: the session is signed in either way, and the work the
     // account is there to do matters more than the picture next to it.

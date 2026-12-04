@@ -33,6 +33,38 @@ export const WINDOW_SIGNED_OUT_REASON =
   "LinkedIn ended the session. Sign in again from Settings, LinkedIn accounts.";
 
 /**
+ * What a window says when the person signed in to a LinkedIn account the
+ * workspace already has. Two rows on one LinkedIn account would run two
+ * sessions on it from two addresses, so this one never turns active.
+ */
+export const WINDOW_DUPLICATE_MESSAGE =
+  "This LinkedIn account is already connected to LinkedGrow. Remove this one.";
+
+/**
+ * How often a live window tells the app it is still there. Pairs with
+ * WINDOW_QUIET_SECONDS in src/lib/remote-login.ts, after which the app refuses
+ * input to a window whose worker went quiet.
+ */
+export const WINDOW_HEARTBEAT_MS = 5_000;
+
+/** How often finished and overdue windows are tidied up. */
+export const WINDOW_SWEEP_MS = 45_000;
+
+/** How often signed out window accounts are looked for, to email their owner. */
+export const WINDOW_EMAIL_MS = 60_000;
+
+/** How long an account whose email failed waits before it is tried again. */
+export const WINDOW_EMAIL_RETRY_MS = 60 * 60 * 1000;
+
+/**
+ * Whether something on its own clock is due. A task that never ran (no last
+ * time) is due at once.
+ */
+export function isDue(lastMs: number | undefined, nowMs: number, everyMs: number): boolean {
+  return lastMs === undefined || nowMs - lastMs >= everyMs;
+}
+
+/**
  * Whether a page may stay on this address.
  *
  * The window streams LinkedIn's own sign in page from a Chrome on the
