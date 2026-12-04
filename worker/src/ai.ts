@@ -131,16 +131,29 @@ async function accountSpentSince(
 }
 
 /**
+ * The monthly AI ceiling of one LinkedIn account paid by credit (the AppSumo
+ * licence), whatever the number of agents on it. A credit is $29
+ * (ACCOUNT_CREDIT_PRICE_USD in src/lib/plans.ts) and has to pay for the
+ * address, the server and the card fees too, and the meter reads no cache
+ * tokens, so the real bill runs about 30% over what it counts. Nicolas set it
+ * at $9 on 2026-12-04.
+ */
+export const CREDIT_ACCOUNT_MONTHLY_CEILING_USD = 9.0;
+
+/**
  * The monthly AI pool of one LinkedIn account.
  *
  * A subscriber pays for every agent it adds, so each agent on the account
  * brings one cap. A workspace paying by credit pays one credit per account
  * month and nothing per agent, so however many agents it puts on the account
- * they share a single cap; otherwise one credit would expose two or three caps
- * of AI on Nicolas's key (2026-12-04).
+ * they share a single ceiling, the credit one or the instance cap if that is
+ * lower; otherwise one credit would expose two or three caps of AI on
+ * Nicolas's key (2026-12-04).
  */
 export function monthlyPool(capUsd: number, agentsOnAccount: number, paysByCredit: boolean): number {
-  return paysByCredit ? capUsd : capUsd * Math.max(1, agentsOnAccount);
+  return paysByCredit
+    ? Math.min(capUsd, CREDIT_ACCOUNT_MONTHLY_CEILING_USD)
+    : capUsd * Math.max(1, agentsOnAccount);
 }
 
 /**

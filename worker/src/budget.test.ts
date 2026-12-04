@@ -4,7 +4,7 @@ import { createClient } from "@libsql/client";
 import type { AgentContext } from "./config.ts";
 import { setDbForTests, db, paysByCreditColumn } from "./db.ts";
 import { invalidateInstance } from "./instance.ts";
-import { assertBudget, BudgetExceededError, monthlyPool } from "./ai.ts";
+import { assertBudget, BudgetExceededError, CREDIT_ACCOUNT_MONTHLY_CEILING_USD, monthlyPool } from "./ai.ts";
 
 /**
  * Who pays for a second agent on one LinkedIn account.
@@ -14,13 +14,18 @@ import { assertBudget, BudgetExceededError, monthlyPool } from "./ai.ts";
  * (the AppSumo licence: no subscription, not an admin) pays one credit per
  * account and nothing per agent, so the agents it stacks on that account share
  * the one pool. Before 2026-12-04 two or three agents on one account doubled
- * or tripled the AI that one credit exposed on Nicolas's key.
+ * or tripled the AI that one credit exposed on Nicolas's key. The same day
+ * Nicolas set that one pool at $9 a month, under the $12 a subscriber's agent
+ * brings.
  */
 
-test("a workspace paying by credit gets the same pool with 1, 2 or 3 agents on the account", () => {
-  assert.equal(monthlyPool(12, 1, true), 12);
-  assert.equal(monthlyPool(12, 2, true), 12);
-  assert.equal(monthlyPool(12, 3, true), 12);
+test("a workspace paying by credit gets the same $9 pool with 1, 2 or 3 agents on the account", () => {
+  assert.equal(CREDIT_ACCOUNT_MONTHLY_CEILING_USD, 9);
+  assert.equal(monthlyPool(12, 1, true), 9);
+  assert.equal(monthlyPool(12, 2, true), 9);
+  assert.equal(monthlyPool(12, 3, true), 9);
+  // A lower instance cap still wins: the credit ceiling only ever lowers the pool.
+  assert.equal(monthlyPool(6, 2, true), 6);
 });
 
 test("a subscriber keeps one share of the pool per agent on the account", () => {
@@ -73,7 +78,7 @@ test("self hosted, nobody pays by credit, so every pool is sized as before", asy
   setDbForTests(null);
 });
 
-/** Two agents on one account, $10 spent this month by the other agent, nothing today by this one. */
+/** Two agents on one account, $8 spent this month by the other agent, nothing today by this one. */
 async function seedSpend(): Promise<void> {
   setDbForTests(createClient({ url: ":memory:" }));
   invalidateInstance();
@@ -88,7 +93,7 @@ async function seedSpend(): Promise<void> {
     model TEXT NOT NULL, purpose TEXT NOT NULL, input_tokens INTEGER NOT NULL, output_tokens INTEGER NOT NULL,
     cost_usd REAL NOT NULL, created_at INTEGER NOT NULL)`);
   await db().execute({
-    sql: `INSERT INTO agent_ai_usage VALUES ('u1', 'ws', 'agent-b', 'acct', 'model', 'score', 0, 0, 10, ?)`,
+    sql: `INSERT INTO agent_ai_usage VALUES ('u1', 'ws', 'agent-b', 'acct', 'model', 'score', 0, 0, 8, ?)`,
     args: [Math.floor(Date.now() / 1000) - 3 * 86_400],
   });
 }
@@ -99,12 +104,20 @@ function ctx(paysByCredit: boolean): AgentContext {
 
 test("the budget check applies the shared pool to a credit account and the doubled one to a subscriber", async () => {
   await seedSpend();
-  // A subscriber with 2 agents: $24 pool, discovery stops at $19.20, so $10 passes.
+  const overMonth = (e: unknown): boolean => e instanceof BudgetExceededError && e.window === "month";
+  // A subscriber with 2 agents: $24 pool, discovery stops at $19.20, so $8 passes.
   await assertBudget(ctx(false), "score");
-  // Paying by credit: one $12 pool, discovery stops at $9.60, so $10 is over.
-  await assert.rejects(assertBudget(ctx(true), "score"), (e: unknown) => e instanceof BudgetExceededError && e.window === "month");
-  // The conversation reserve is untouched: a reply still runs up to the full $12.
+  // Paying by credit: one $9 pool, discovery stops at $7.20, so $8 is over.
+  await assert.rejects(assertBudget(ctx(true), "score"), overMonth);
+  // The conversation reserve is untouched: a reply still runs up to the full $9.
   await assertBudget(ctx(true), "converse");
+  // $9.50 spent: the credit account's replies stop too, the subscriber's discovery does not.
+  await db().execute({
+    sql: `INSERT INTO agent_ai_usage VALUES ('u2', 'ws', 'agent-b', 'acct', 'model', 'converse', 0, 0, 1.5, ?)`,
+    args: [Math.floor(Date.now() / 1000) - 2 * 86_400],
+  });
+  await assert.rejects(assertBudget(ctx(true), "converse"), overMonth);
+  await assertBudget(ctx(false), "score");
   setDbForTests(null);
   invalidateInstance();
 });

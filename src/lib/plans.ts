@@ -149,7 +149,9 @@ export const ADDRESS_CREDIT_PACKS = [
  * publishing. Every code redeemed adds 1 (cloud, src/lib/redemption-codes.ts),
  * and the rest are bought here. The licence itself is for life, so everything
  * that costs Nicolas money every month is paid by these (2026-12-04). Worst
- * case for one account month: $12 of agent AI at its monthly ceiling, $3.50 of
+ * case for one account month: $9 of agent AI at its monthly ceiling (metered,
+ * and the meter misses Anthropic cache tokens, so the bill runs about 30%
+ * over it; CREDIT_ACCOUNT_MONTHLY_CEILING_USD in worker/src/ai.ts), $3.50 of
  * address, about $2 of server and the card fees, so $29 never runs at a loss.
  * Same column as the address credits (users.address_credits): the worker takes
  * one per bought or renewed month either way, only the price and what the
