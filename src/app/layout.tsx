@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { Sora, DM_Sans, Host_Grotesk, Instrument_Sans, Caveat } from "next/font/google";
+import localFont from "next/font/local";
 import { NextIntlClientProvider } from "next-intl";
 import { getLocale, getMessages } from "next-intl/server";
 import { SessionProvider } from "@/components/providers/session-provider";
@@ -15,40 +15,71 @@ import { isCloud } from "@/lib/edition";
 import { requestAppUrl } from "@/lib/app-url-server";
 import "./globals.css";
 
+// The five faces are served from src/fonts, each family's latin file exactly as
+// Google Fonts serves it, with its OFL.txt beside it. next/font/google failed
+// production builds whenever Google answered with a font address Turbopack
+// cannot read. Every family is one variable file declared once per weight, the
+// same faces next/font/google declared, so a weight in between still resolves
+// to the face it did before.
+
 // Sora - premium geometric sans-serif, bold and futuristic for headings
-const sora = Sora({
-  subsets: ["latin"],
+const sora = localFont({
+  src: [
+    { path: "../fonts/sora/sora-latin.woff2", weight: "400" },
+    { path: "../fonts/sora/sora-latin.woff2", weight: "500" },
+    { path: "../fonts/sora/sora-latin.woff2", weight: "600" },
+    { path: "../fonts/sora/sora-latin.woff2", weight: "700" },
+    { path: "../fonts/sora/sora-latin.woff2", weight: "800" },
+  ],
   variable: "--font-display",
-  weight: ["400", "500", "600", "700", "800"],
+  display: "swap",
 });
 
 // DM Sans - clean, modern body font
-const dmSans = DM_Sans({
-  subsets: ["latin"],
+const dmSans = localFont({
+  src: [
+    { path: "../fonts/dm-sans/dm-sans-latin.woff2", weight: "400" },
+    { path: "../fonts/dm-sans/dm-sans-latin.woff2", weight: "500" },
+    { path: "../fonts/dm-sans/dm-sans-latin.woff2", weight: "600" },
+    { path: "../fonts/dm-sans/dm-sans-latin.woff2", weight: "700" },
+  ],
   variable: "--font-body",
-  weight: ["400", "500", "600", "700"],
+  display: "swap",
 });
 
 // Host Grotesk - v2 display face. Scoped to the v2 dashboard for now via
 // font-grotesk; --font-display stays on Sora until the marketing rebuild.
-const hostGrotesk = Host_Grotesk({
-  subsets: ["latin"],
+const hostGrotesk = localFont({
+  src: [
+    { path: "../fonts/host-grotesk/host-grotesk-latin.woff2", weight: "400" },
+    { path: "../fonts/host-grotesk/host-grotesk-latin.woff2", weight: "500" },
+    { path: "../fonts/host-grotesk/host-grotesk-latin.woff2", weight: "600" },
+    { path: "../fonts/host-grotesk/host-grotesk-latin.woff2", weight: "700" },
+  ],
   variable: "--font-grotesk",
-  weight: ["400", "500", "600", "700"],
+  display: "swap",
 });
 
 // Instrument Sans and Caveat belong to the v3 marketing design. Scoped to those
 // components by their own variables, so nothing already shipped changes face.
-const instrumentSans = Instrument_Sans({
-  subsets: ["latin"],
+const instrumentSans = localFont({
+  src: [
+    { path: "../fonts/instrument-sans/instrument-sans-latin.woff2", weight: "400" },
+    { path: "../fonts/instrument-sans/instrument-sans-latin.woff2", weight: "500" },
+    { path: "../fonts/instrument-sans/instrument-sans-latin.woff2", weight: "600" },
+    { path: "../fonts/instrument-sans/instrument-sans-latin.woff2", weight: "700" },
+  ],
   variable: "--font-instrument",
-  weight: ["400", "500", "600", "700"],
+  display: "swap",
 });
 
-const caveat = Caveat({
-  subsets: ["latin"],
+const caveat = localFont({
+  src: [
+    { path: "../fonts/caveat/caveat-latin.woff2", weight: "400" },
+    { path: "../fonts/caveat/caveat-latin.woff2", weight: "600" },
+  ],
   variable: "--font-hand",
-  weight: ["400", "600"],
+  display: "swap",
 });
 
 const TITLE = "Lead Generation on LinkedIn, Run by an AI Agent | LinkedGrow";
