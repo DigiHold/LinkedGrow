@@ -2,6 +2,7 @@ import { db } from "../db.ts";
 import { log } from "../logger.ts";
 import { EDITION } from "../edition.ts";
 import { optionalEnv } from "../config.ts";
+import { sendCloudMail } from "../cloud-mail.ts";
 import { DRAFT_TTL_MINUTES, type CommentDraft } from "./store.ts";
 
 /**
@@ -11,12 +12,10 @@ import { DRAFT_TTL_MINUTES, type CommentDraft } from "./store.ts";
  * notification at all. One email per pass rather than one per draft: three separate mails about
  * three comments is how a person starts ignoring the mail.
  *
- * Cloud only, and guarded rather than assumed. A self hosted instance has no Brevo account and no
- * business having one, so on that edition this is silently nothing and the page is the only place
- * drafts appear.
+ * Cloud only, and guarded rather than assumed. A self hosted instance has no mail account of ours,
+ * so on that edition this is silently nothing and the page is the only place drafts appear. The cloud
+ * sends it through Resend (cloud-mail.ts).
  */
-
-const BREVO_URL = "https://api.brevo.com/v3/smtp/email";
 
 /** Who owns this account, which is who has to answer. */
 async function ownerEmail(linkedinAccountId: string): Promise<{ email: string; name: string } | null> {
@@ -97,11 +96,6 @@ export async function notifyPending(
   drafts: readonly CommentDraft[]
 ): Promise<boolean> {
   if (EDITION !== "cloud" || drafts.length === 0) return false;
-  const apiKey = optionalEnv("BREVO_API_KEY");
-  if (!apiKey) {
-    log("comment drafts: no Brevo key, so nobody was told", { count: drafts.length });
-    return false;
-  }
   const owner = await ownerEmail(linkedinAccountId);
   if (!owner) return false;
 
@@ -109,20 +103,7 @@ export async function notifyPending(
   const { subject, html } = buildEmail(drafts, appUrl);
 
   try {
-    const response = await fetch(BREVO_URL, {
-      method: "POST",
-      headers: { "content-type": "application/json", "api-key": apiKey },
-      body: JSON.stringify({
-        sender: { name: "LinkedGrow", email: "contact@linkedgrow.ai" },
-        to: [{ email: owner.email, name: owner.name || undefined }],
-        subject,
-        htmlContent: html,
-      }),
-    });
-    if (!response.ok) {
-      log("comment drafts: the email was refused", { status: response.status });
-      return false;
-    }
+    await sendCloudMail({ fromName: "LinkedGrow", to: owner.email, subject, html });
     log("comment drafts: told the owner", { count: drafts.length });
     return true;
   } catch (error) {
