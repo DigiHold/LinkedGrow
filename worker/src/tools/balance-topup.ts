@@ -24,6 +24,28 @@ import { cardPaymentId, type PaymentMethod } from "../../../shared/proxy-seller-
 const THRESHOLD_USD = 25;
 const TOPUP_USD = 100;
 
+/** One month of dedicated address at the supplier, by country (dry runs on all 24, 2026-12-04). */
+const ADDRESS_MONTH_USD = { cheapest: 2.5, dearest: 3.5 };
+
+/**
+ * What the balance still pays for, in address purchases or renewals (each one
+ * is a month). The threshold is an early warning, not a limit: a purchase goes
+ * through as long as the balance covers its own price.
+ */
+export function balanceCoverage(usd: number): string {
+  const sure = Math.floor(usd / ADDRESS_MONTH_USD.dearest);
+  const best = Math.floor(usd / ADDRESS_MONTH_USD.cheapest);
+  const price = `$${ADDRESS_MONTH_USD.cheapest.toFixed(2)} to $${ADDRESS_MONTH_USD.dearest.toFixed(2)}`;
+  if (best === 0) {
+    return `The $${usd} left no longer pays for a single address purchase or renewal (${price} each, depending on the country), so the next one fails until the balance is topped up.`;
+  }
+  if (sure === 0) {
+    return `The $${usd} left may not pay for the next address purchase or renewal, which costs ${price} depending on the country.`;
+  }
+  const what = sure === 1 ? "address purchase or renewal" : "address purchases or renewals";
+  return `The $${usd} left still pays for at least ${sure} more ${what} (${price} each, depending on the country), so nothing is blocked yet.`;
+}
+
 export interface BalanceSummary {
   usd: number;
   /** The payment link created today, or null when the balance did not need one. */
@@ -63,7 +85,7 @@ export async function balanceTopupPass(): Promise<BalanceSummary> {
   await notifyOps(`Proxy balance at $${usd}: one click tops it up to ~$${usd + TOPUP_USD}`, [
     `The Proxy-Seller balance is down to $${usd}. A $${TOPUP_USD} card payment is ready, it just needs the click:`,
     url,
-    `Below $${THRESHOLD_USD} the next LinkedIn account signup cannot buy its dedicated address.`,
+    balanceCoverage(usd),
   ]);
   return { usd, topupUrl: url };
 }
