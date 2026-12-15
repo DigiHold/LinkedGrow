@@ -384,6 +384,12 @@ export async function mineIntent(ctx: DB, page: Page, cfg: Config, opts: { queri
   return unique;
 }
 
+// The screen reader heading LinkedIn puts first in every card, in the language of the account.
+const CARD_HEADING = /^(feed post|publicação no feed|publicacao no feed|publication dans le fil d.actualité|publicación en el feed|beitrag im feed|post nel feed)$/i;
+const FOLLOW_ROW = /^(follow|seguir|suivre|seguir|folgen|segui)$/i;
+// "1w ·", "3d ·" and the Portuguese "2 sem •", "5 h •", "3 d •", "1 mês •".
+const RELATIVE_TIME = /^\d+\s*(s|seg|m|min|h|d|dia|w|sem|mo|mês|mes|y|a|ano)s?(?![\p{L}])/iu;
+
 /**
  * Splits a search result card into its author and post body, or null when it is not a member post.
  * Card text reads: "Feed post | <name> | · 3rd+ | <headline> | 1w · | Follow | <post>".
@@ -397,7 +403,7 @@ export function parseCard(card: { href: string; text: string; photo?: string }, 
     .split("\n")
     .map((l) => l.trim())
     .filter(Boolean)
-    .filter((l) => l !== "Feed post" && l !== "Follow" && !isRowNoise(l));
+    .filter((l) => !CARD_HEADING.test(l) && !FOLLOW_ROW.test(l) && !isRowNoise(l));
   if (lines.length < 2) return null;
 
   const fullName = lines[0] ?? "";
@@ -405,7 +411,7 @@ export function parseCard(card: { href: string; text: string; photo?: string }, 
 
   // The post body starts after the "Follow" row, which we dropped, so take everything past the
   // relative timestamp ("1w ·", "3d ·"). Fall back to the tail when no timestamp is present.
-  const timeIdx = lines.findIndex((l) => /^\d+\s*(s|m|h|d|w|mo|y)\b/i.test(l));
+  const timeIdx = lines.findIndex((l) => RELATIVE_TIME.test(l));
   return {
     profileId,
     fullName,
@@ -507,11 +513,15 @@ export function queueLeads(db: DB, leads: Engager[]): Promise<number> {
   return insertProspects(db, dedupeByProfile(leads));
 }
 
-const STOPWORDS = new Set(["how", "does", "what", "why", "for", "the", "and", "you", "your", "with", "from", "that", "this", "have", "need", "want", "looking", "about", "make", "get", "any", "are", "can", "should", "would", "there", "their", "site", "website", "tool", "best"]);
+const STOPWORDS = new Set(["como", "para", "mais", "isso", "esse", "essa", "você", "voce", "vocês", "tenho", "temos", "muito", "sobre", "quando", "porque", "então", "entao", "como", "how", "does", "what", "why", "for", "the", "and", "you", "your", "with", "from", "that", "this", "have", "need", "want", "looking", "about", "make", "get", "any", "are", "can", "should", "would", "there", "their", "site", "website", "tool", "best"]);
 
 // Someone seeking help writes in the first person and either asks outright or says they are stuck.
 const ASKING = /\b(any (advice|recommendations?|suggestions?|tips)|anyone (know|used|tried|recommend)|looking for|how do (i|we)|what do you use|which (tool|one)|need help|struggling|stuck on|not sure how|can'?t figure|has anyone)\b/i;
 const FIRST_PERSON = /\b(i|i'?m|i'?ve|my|we|we'?re|we'?ve|our)\b/i;
+// The same three gates for a Portuguese post. \b is not used: it misfires next to accented letters.
+const ASKING_PT = /(?<![\p{L}])(alguém (sabe|conhece|usa|indica|recomenda)|alguem (sabe|conhece|usa|indica|recomenda)|(quem|alguém|alguem) (tem|teria) (alguma )?(indica|dica|sugest)|(preciso|precisamos) (de )?(ajuda|indica|uma solu|um sistema|de um)|estou (procurando|buscando|com dificuldade)|estamos (procurando|buscando)|(procuro|buscamos|busco) (uma?|um|indica)|como (faço|fazem|vocês fazem|voces fazem|resolver)|qual (ferramenta|sistema|software|a melhor)|quais (ferramentas|sistemas)|me (indiquem|ajudem|recomendem)|(alguma|alguém com) (dica|sugest|indica)|não (consigo|sei como)|nao (consigo|sei como)|travado em|perdido com)(?![\p{L}])/iu;
+const FIRST_PERSON_PT = /(?<![\p{L}])(eu|meu|minha|meus|minhas|nós|nos|nosso|nossa|nossos|nossas|estou|estamos|tenho|temos|preciso|precisamos|sou|somos)(?![\p{L}])/iu;
+const BROADCASTING_PT = /(?<![\p{L}])(comente ["“]?\w+["”]?|link nos comentários|link nos comentarios|me chama no (dm|direct|privado)|chama no dm|siga para mais|nós ajudamos|nos ajudamos|ajudo (empresas|empresários|empreendedores)|agende (uma|sua) (call|conversa|demonstração|demonstracao)|agende uma|cadastre-se|inscreva-se|veja como|veja por que|aprenda|\d+\s+(dicas|formas|maneiras|motivos|razões|razoes|lições|licoes|passos|erros))(?![\p{L}])/iu;
 // Broadcast and lead-magnet tells: the author is selling or teaching, so they are a peer, not a buyer.
 const BROADCASTING = /\b(dm me|link in (the )?comments?|comment ["“]?\w+["”]?|follow for more|we help|our clients|book a (call|demo)|sign up|register now|here'?s (how|why)|thread|\d+\s+(tips|ways|reasons|lessons))\b/i;
 
@@ -523,18 +533,18 @@ const BROADCASTING = /\b(dm me|link in (the )?comments?|comment ["“]?\w+["”]
  * says they are stuck.
  */
 export function isAsking(body: string): boolean {
-  if (BROADCASTING.test(body)) return false;
-  if (ASKING.test(body)) return true; // an explicit request stands on its own ("has anyone used...")
+  if (BROADCASTING.test(body) || BROADCASTING_PT.test(body)) return false;
+  if (ASKING.test(body) || ASKING_PT.test(body)) return true; // an explicit request stands on its own ("has anyone used...")
   // A bare question mark only counts when the author is talking about their own situation, otherwise
   // it is the rhetorical hook every marketing post opens with.
-  return /\?/.test(body) && FIRST_PERSON.test(body);
+  return /\?/.test(body) && (FIRST_PERSON.test(body) || FIRST_PERSON_PT.test(body));
 }
 
 /** True when the post really discusses the query, not just a fuzzy search match. */
 export function onTopic(query: string, body: string): boolean {
   const terms = query
     .toLowerCase()
-    .split(/\W+/)
+    .split(/[^\p{L}\p{N}]+/u)
     .filter((w) => w.length > 3 && !STOPWORDS.has(w));
   if (terms.length === 0) return false;
   const hay = body.toLowerCase();
@@ -566,7 +576,11 @@ export function onTopic(query: string, body: string): boolean {
  * because these three converters are pure and tested as such.
  */
 export function isFirstDegree(text: string): boolean {
-  return /(^|[\s·•|])1st\b/i.test(text) || /\b1st degree connection\b/i.test(text);
+  return (
+    /(^|[\s·•|])1st\b/i.test(text) ||
+    /\b1st degree connection\b/i.test(text) ||
+    /(^|[\s·•|])1\s*[ºª°]/.test(text)
+  );
 }
 
 /**
@@ -820,9 +834,9 @@ async function extractCommenters(
      older pages that carry no view name at all, a company page among them,
      put it in an unhashed class instead. Both are machine names, neither is
      a word anybody reads. */
-  const buttons = page.locator(
-    `${byView(VIEW.commentCount)}, button.social-details-social-counts__count-value`
-  );
+  const buttons = page
+    .locator(`${byView(VIEW.commentCount)}, button.social-details-social-counts__count-value`)
+    .or(page.locator(NEW_COMMENT_BUTTON).filter({ hasText: /\d/ }));
   const range = reactionRange(await buttons.count(), maxPosts, skip);
   const engagers: Engager[] = [];
   for (const i of range) {
@@ -887,13 +901,35 @@ async function extractCommenters(
     const raw = await page.evaluate((sel) => {
       const items = Array.from(document.querySelectorAll(sel));
       const seen = new Set<string>();
-      const rows: Array<{ href: string; name: string; headline: string; body: string; photo: string }> = [];
+      const rows: Array<{ href: string; name: string; headline: string; body: string; photo: string; first?: boolean }> = [];
       for (const item of items) {
         const a = item.querySelector('a[href*="/in/"]') as HTMLAnchorElement | null;
         if (!a) continue;
         const href = (a.href.split("?")[0] ?? a.href) as string;
         if (seen.has(href)) continue;
         seen.add(href);
+        // The rebuilt thread has no named classes. Its text reads: an accessible label, then
+        // "Name  • 3º e +", the headline, the age, "Seguir", and the comment. The name sits before
+        // the bullet, the headline is the next line, and the comment is whatever follows the age.
+        if (item.matches("[id^='replaceableComment_urn']")) {
+          const lines = ((item as HTMLElement).innerText ?? "").split("\n").map((l) => l.trim()).filter(Boolean);
+          const at = lines.findIndex((l) => /[•·]\s*\d/.test(l));
+          if (at < 0) continue;
+          const name = (lines[at] ?? "").split(/\s*[•·]/)[0]?.trim() ?? "";
+          const headline = lines[at + 1] ?? "";
+          const isFirst = /[•·]\s*1\s*(º|ª|°|st)/i.test(lines[at] ?? "");
+          const timeAt = lines.findIndex((l, i) => i > at && /^\d+\s*\p{L}+\b/u.test(l) && l.length < 14);
+          const after = lines.slice(timeAt >= 0 ? timeAt + 1 : at + 2).filter((l) => !/^(seguir|follow|conectar|connect)$/i.test(l));
+          rows.push({
+            href,
+            name,
+            first: isFirst,
+            headline,
+            body: after.join(" ").replace(/\s+/g, " ").trim(),
+            photo: "",
+          });
+          continue;
+        }
         const nameEl = item.querySelector(".comments-comment-meta__description-title") as HTMLElement | null;
         // The subtitle is the headline; the description h3 holds name + degree, so never fall back to it.
         const headlineEl = item.querySelector(".comments-comment-meta__description-subtitle") as HTMLElement | null;
@@ -960,13 +996,13 @@ async function extractCommenters(
 
 /** Builds an Engager from a structured commenter row (name and headline already isolated). */
 export function toCommenter(
-  row: { href: string; name: string; headline: string; body?: string; photo?: string },
+  row: { href: string; name: string; headline: string; body?: string; photo?: string; first?: boolean },
   source: string,
   keepConnected = false
 ): Engager | null {
   const profileId = profileIdFromUrl(row.href);
   if (!profileId) return null;
-  if (!keepConnected && isFirstDegree(`${row.name} ${row.headline}`)) return null;
+  if (!keepConnected && (row.first || isFirstDegree(`${row.name} ${row.headline}`))) return null;
   const fullName = cleanName(row.name) || row.name.split("\n")[0]?.trim() || "";
   if (!fullName) return null;
   const headline = row.headline.split("\n")[0]?.trim() ?? "";
@@ -1033,7 +1069,7 @@ async function postMeta(button: Locator): Promise<{ url: string | null; topic: s
         }
         node = node.parentElement;
       }
-      const container = (el.closest("[data-urn], .feed-shared-update-v2, .fie-impression-container") ?? el) as Element;
+      const container = (el.closest("[data-urn], .feed-shared-update-v2, .fie-impression-container, [role='listitem'][componentkey^='update-card']") ?? el) as Element;
       const textEl = container.querySelector(
         ".update-components-text, .feed-shared-inline-show-more-text, .update-components-update-v2__commentary, [data-test-id='main-feed-activity-card'] span[dir='ltr']"
       );
@@ -1192,7 +1228,10 @@ export function toEngager(row: { href: string; text: string; aria: string; photo
     .filter(Boolean)
     .filter((l) => !isRowNoise(l));
 
-  const fullName = cleanName(row.aria) || lines[0] || "";
+  // The rebuilt reactions list writes "Name  • 2º" on its first line and puts a whole sentence in the
+  // link's label ("Name reagiu com Gostar, Conexão de 2º grau, ..."), so the first line is the name.
+  const firstLine = (lines[0] ?? "").split(/\s*[•·]\s*\d/)[0]?.trim() ?? "";
+  const fullName = (/\b(reagiu|reacted|a réagi|reaccionó)\b/i.test(row.aria) ? "" : cleanName(row.aria)) || firstLine;
   if (!fullName) return null;
   /* The row carries a link to the person, and its text is that person's name
      wrapped in a sentence: "View Sue Maisano's profile" in English, "Voir le
@@ -1255,6 +1294,8 @@ function isRowNoise(line: string): boolean {
   if (/degree connection/i.test(line)) return true; // "3rd degree connection"
   if (/^[•·]/.test(line)) return true; // "· 3rd+" (leading bullet or middot)
   if (/^·?\s*\d+(st|nd|rd|th)\+?$/i.test(line)) return true; // "3rd+", "· 1st"
+  if (/^[•·]?\s*\d+\s*[ºª°](\s*e\s*\+)?$/i.test(line)) return true; // "• 2º", "• 3º e +"
+  if (/^(seguir|conectar|enviar mensagem)\b/i.test(line)) return true;
   return false;
 }
 
@@ -1329,13 +1370,28 @@ export function companyLabel(target: string): string {
 // The reactions summary button carries data-reaction-details and an aria-label like "50 reactions".
 // The comments button shares the count-value class, so we key on data-reaction-details to open the
 // reactors list and never the comments thread by mistake.
-const REACTION_BUTTON_SELECTOR = "button[data-reaction-details]";
+//
+// The rebuilt pages (read off a live account on 2026-12-15) have no such button. The reactions list
+// opens from the summary link under the post, the one carrying the consumption ring icons, and the
+// ones inside a comment are left out because they open that comment's own list.
+const REACTION_BUTTON_SELECTOR =
+  "button[data-reaction-details], [role='listitem'][componentkey^='update-card'] a:has(svg[id$='consumption-ring-small']):not([id^='replaceableComment_urn'] a)";
+
+// The comments button of the rebuilt pages. It carries the count as its text; with no count it only
+// opens the composer, so the caller keeps only the ones that show a number.
+const NEW_COMMENT_BUTTON =
+  "[role='listitem'][componentkey^='update-card'] button:has(svg[id^='comment-outline'])";
 
 // A rendered comment is an article.comments-comment-entity; inside it the author's name is in
 // .comments-comment-meta__description-title and the headline in .comments-comment-meta__description-subtitle.
 // Verified against live LinkedIn DOM (2026-07).
-const COMMENT_ITEM_SELECTOR = "article.comments-comment-entity, .comments-comment-item";
+const COMMENT_ITEM_SELECTOR =
+  "article.comments-comment-entity, .comments-comment-item, [id^='replaceableComment_urn']";
 
 // A post card in content-search results. Verified against live LinkedIn DOM (2026-07); the older
 // .feed-shared-update-v2 class is gone from this surface.
-const POST_CARD_SELECTOR = "[data-view-name='feed-full-update']";
+//
+// Read off a live account on 2026-12-15: the rebuilt search page carries no data-view-name at all,
+// and each post is a listitem keyed update-card-focus. Both are matched so either build answers.
+const POST_CARD_SELECTOR =
+  "[data-view-name='feed-full-update'], [role='listitem'][componentkey^='update-card']";
