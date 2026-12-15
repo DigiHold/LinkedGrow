@@ -14,7 +14,7 @@ import {
   sleep,
   typeHumanHere,
 } from "../browser/human.ts";
-import { byIcon as byIconShared, byView, VIEW } from "./locate.ts";
+import { byIcon as byIconShared, byView, ICON, svgOf, VIEW } from "./locate.ts";
 import { readSocialCounts } from "./summary-dom.ts";
 
 /**
@@ -2245,7 +2245,11 @@ export async function likePost(page: Page, postUrl: string): Promise<boolean> {
 
   // Only an unreacted post carries "React Like"; once liked it becomes
   // "Unreact Like", which is also how the click is confirmed.
-  const unliked = page.locator('main button[aria-label="React Like"], main button[aria-label^="React Like"]');
+  /* The outline thumb is the un-reacted state on every layout, in any language; the English
+     label stays behind it for the pages that never got the icon. */
+  const unliked = page
+    .locator("main")
+    .locator(`button[aria-label^="React Like"], ${byIconShared(...ICON.like)}`);
   const before = await unliked.count();
   const button = await firstVisible(unliked);
   if (!button) return false;
@@ -2404,8 +2408,8 @@ export async function postFirstComment(
    * as one already posted. The icon id is the same anchor the counts use.
    */
   const onPage = await page
-    .evaluate(() => {
-      const anchor = document.querySelector('svg[id="comment-small" i]');
+    .evaluate((anchorSelector: string) => {
+      const anchor = document.querySelector(anchorSelector);
       if (!anchor) return null;
       const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
       walker.currentNode = anchor;
@@ -2417,10 +2421,11 @@ export async function postFirstComment(
       }
       const markers = document.querySelectorAll(
         'article.comments-comment-entity, .comments-comment-item, ' +
+          '[id^="replaceableComment_urn"], ' +
           '[data-view-name="comment-actor-description"], [data-view-name="comment-reply"]'
       ).length;
       return { text: texts.join(""), markers };
-    })
+    }, svgOf(...ICON.comment))
     .catch(() => null);
   const counts = await readSocialCounts(page).catch(() => null);
   const seen: CommentsSeen = {
