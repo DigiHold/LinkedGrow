@@ -125,6 +125,14 @@ const CHECKPOINT_URL = /\/checkpoint\/(challenge|challengesV2)/;
 const RESTRICTED_NOTICE =
   /(account has been (temporarily )?restricted|temporarily restricted your account|votre compte a (été|ete) (temporairement )?restreint|unusually high volume)/i;
 
+/**
+ * The sentences that ask for the tap and nothing else. LinkedIn can show that
+ * prompt on /login/ itself, where the URL says nothing, so the text has to be
+ * specific enough to decide on its own.
+ */
+const APP_PROMPT =
+  /(verifique seu aplicativo do linkedin|toque em sim|check your linkedin app|tap yes|touchez oui|toque en sí|tippen sie auf ja|tocca sì)/i;
+
 /** Words for "we sent a notification to your app", in the languages we sell into. */
 const APP_APPROVAL =
   /(linkedin app|appli linkedin|app linkedin|linkedin-app|aplicación de linkedin|app di linkedin|tap yes|touchez oui|toque en sí|tippen sie auf ja|tocca sì|benachrichtigung|notification|notificación|notifica)/i;
@@ -187,7 +195,7 @@ export function isProceedControl(name: string): boolean {
 
 /** The box that stops this happening on every future sign-in. */
 const REMEMBER_DEVICE =
-  /^(remember|recognize|recognise|reconna(î|i)tre|erkennen|recordar|ricorda|onthouden).*/i;
+  /^(remember|lembrar|recognize|recognise|reconna(î|i)tre|erkennen|recordar|ricorda|onthouden).*/i;
 
 /**
  * Which login page this is, from the fields it is showing.
@@ -500,7 +508,8 @@ async function waitForApproval(
 
   while (Date.now() < until) {
     await sleep(POLL_MS);
-    if (!CHECKPOINT_URL.test(page.url())) return true;
+    const still = (await page.locator("body").first().innerText().catch(() => "")) || "";
+    if (!CHECKPOINT_URL.test(page.url()) && !APP_PROMPT.test(still)) return true;
     // Some accounts get offered a code after a while instead. Let the caller
     // deal with it rather than waiting out the full window for nothing.
     if (await page.locator(SEL.codeInput).first().isVisible().catch(() => false)) {
@@ -760,15 +769,15 @@ export async function signIn(input: SignInInput): Promise<void> {
   // account actually meets and it carries no input at all. Left undetected, the
   // sign-in walks straight past it into "did not reach a signed-in page" while
   // LinkedIn waits for a tap nobody has been told about.
-  if (CHECKPOINT_URL.test(page.url())) {
-    const shown = (await page.locator("body").first().innerText().catch(() => "")) || "";
+  const shown = (await page.locator("body").first().innerText().catch(() => "")) || "";
+  if (CHECKPOINT_URL.test(page.url()) || APP_PROMPT.test(shown)) {
     const hasCodeField = await page
       .locator(SEL.codeInput)
       .first()
       .isVisible()
       .catch(() => false);
 
-    if (!hasCodeField && APP_APPROVAL.test(shown)) {
+    if (!hasCodeField && (APP_APPROVAL.test(shown) || APP_PROMPT.test(shown))) {
       const approved = await waitForApproval(page, accountId, workspaceId);
       if (!approved) {
         await db().execute({
