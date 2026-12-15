@@ -6,7 +6,8 @@
  * generator works on day one without a second paste. The copy happens only
  * when that column is empty, and the provider selected for posting is set
  * only when there is none yet: what the administrator chose for posting is
- * never overwritten from here.
+ * never overwritten from here. DeepSeek runs the agents only: the post
+ * generator has no column for it, so nothing is copied.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
@@ -25,7 +26,7 @@ type UserPatch = Partial<typeof users.$inferInsert>;
 type KeyColumn = "anthropicApiKey" | "openaiApiKey" | "googleApiKey" | "grokApiKey" | "kimiApiKey";
 type ModelColumn = "anthropicModel" | "openaiModel" | "googleModel" | "grokModel" | "kimiModel";
 
-const BYOK_COLUMNS: Record<AgentProvider, { key: KeyColumn; model: ModelColumn }> = {
+const BYOK_COLUMNS: Partial<Record<AgentProvider, { key: KeyColumn; model: ModelColumn }>> = {
   anthropic: { key: "anthropicApiKey", model: "anthropicModel" },
   openai: { key: "openaiApiKey", model: "openaiModel" },
   google: { key: "googleApiKey", model: "googleModel" },
@@ -35,6 +36,7 @@ const BYOK_COLUMNS: Record<AgentProvider, { key: KeyColumn; model: ModelColumn }
 
 async function copyIntoByok(userId: string, provider: AgentProvider, apiKey: string, writer: string): Promise<void> {
   const columns = BYOK_COLUMNS[provider];
+  if (!columns) return;
   const [row] = await db
     .select({
       aiProvider: users.aiProvider,

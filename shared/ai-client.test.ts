@@ -19,6 +19,12 @@ test("request shapes per transport", () => {
   assert.equal(x.url, "https://api.x.ai/v1/chat/completions");
   assert.equal(JSON.parse(x.body).max_tokens, 1024);
   assert.equal(requestFor({ provider: "kimi", apiKey: "k", model: "m", messages: [] }).url, "https://api.moonshot.ai/v1/chat/completions");
+  const d = requestFor({ provider: "deepseek", apiKey: "k", model: "m", messages: [] });
+  assert.equal(d.url, "https://api.deepseek.com/chat/completions");
+  assert.equal(d.headers.Authorization, "Bearer k");
+  assert.equal(JSON.parse(d.body).max_tokens, 1024);
+  assert.deepEqual(JSON.parse(d.body).thinking, { type: "disabled" });
+  assert.equal(JSON.parse(x.body).thinking, undefined);
 });
 
 test("chat parses each provider's answer and usage", async () => {

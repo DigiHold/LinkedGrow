@@ -96,6 +96,19 @@ export const AGENT_PROVIDERS: Record<AgentProvider, ProviderModels> = {
       "kimi-k2.7-code": { input: 0.95, output: 4 },
     },
   },
+  // https://api-docs.deepseek.com/quick_start/pricing (read 2026-12-11). The
+  // page halves every rate off peak; these are the peak rates, cache miss.
+  deepseek: {
+    label: "DeepSeek",
+    fast: "deepseek-flash",
+    writer: "deepseek-v4-pro",
+    prices: {
+      "deepseek-flash": { input: 0.3, output: 1.2 },
+      "deepseek-v4-pro": { input: 1.32, output: 3.96 },
+      // Legacy id, still accepted and billed at the deepseek-flash price.
+      "deepseek-v4-flash": { input: 0.3, output: 1.2 },
+    },
+  },
 };
 
 export const AGENT_PROVIDER_IDS = Object.keys(AGENT_PROVIDERS) as AgentProvider[];

@@ -1,17 +1,17 @@
 /**
- * One chat call, five providers, no dependencies.
+ * One chat call, six providers, no dependencies.
  *
  * Both the app and the worker import this file, so it has no imports of its
  * own: the app resolves it through the `@shared/*` alias and the worker through
  * a relative path under `--experimental-strip-types`, and neither wants a
  * vendor SDK for what is one POST and one JSON read per provider.
  *
- * Anthropic and Google have their own request shapes. OpenAI, xAI and Moonshot
- * all speak the OpenAI chat completions shape, which is why three providers
- * share one transport below.
+ * Anthropic and Google have their own request shapes. OpenAI, xAI, Moonshot
+ * and DeepSeek all speak the OpenAI chat completions shape, which is why four
+ * providers share one transport below.
  */
 
-export type AgentProvider = "anthropic" | "openai" | "google" | "grok" | "kimi";
+export type AgentProvider = "anthropic" | "openai" | "google" | "grok" | "kimi" | "deepseek";
 export type ChatMessage = { role: "user" | "assistant"; content: string };
 export interface ChatRequest {
   provider: AgentProvider;
@@ -30,6 +30,7 @@ const OPENAI_COMPATIBLE: Record<Exclude<AgentProvider, "anthropic" | "google">, 
   openai: "https://api.openai.com/v1/chat/completions",
   grok: "https://api.x.ai/v1/chat/completions",
   kimi: "https://api.moonshot.ai/v1/chat/completions",
+  deepseek: "https://api.deepseek.com/chat/completions",
 };
 
 export function requestFor(req: ChatRequest): { url: string; headers: Record<string, string>; body: string } {
@@ -60,14 +61,18 @@ export function requestFor(req: ChatRequest): { url: string; headers: Record<str
     };
   }
   // OpenAI's current models reject `max_tokens` and want `max_completion_tokens`;
-  // xAI and Moonshot still take the older name.
+  // xAI, Moonshot and DeepSeek still take the older name.
   const cap = req.provider === "openai" ? { max_completion_tokens: maxTokens } : { max_tokens: maxTokens };
+  // DeepSeek thinks by default, which spends the token budget of a short
+  // classification or draft before any answer is written.
+  const thinking = req.provider === "deepseek" ? { thinking: { type: "disabled" } } : {};
   return {
     url: OPENAI_COMPATIBLE[req.provider],
     headers: { "content-type": "application/json", Authorization: `Bearer ${req.apiKey}` },
     body: JSON.stringify({
       model: req.model,
       ...cap,
+      ...thinking,
       messages: [...(req.system ? [{ role: "system", content: req.system }] : []), ...req.messages],
     }),
   };
