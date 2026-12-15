@@ -292,6 +292,13 @@ export async function releaseForAccount(linkedinAccountId: string): Promise<void
     .limit(1);
   if (!row) return;
 
+  // Unbound first: the account row references the allocation by foreign key,
+  // so deleting the row while it is still referenced fails.
+  await db
+    .update(linkedinAccounts)
+    .set({ proxyAllocationId: null })
+    .where(eq(linkedinAccounts.id, linkedinAccountId));
+
   // An order that never reached the supplier bought nothing, so there is
   // nothing worth keeping. One that did carries the supplier's order id, and
   // must stay `ordering` with no account on it: the worker is still going to
@@ -314,10 +321,6 @@ export async function releaseForAccount(linkedinAccountId: string): Promise<void
       .where(eq(proxyAllocations.id, row.id));
   }
 
-  await db
-    .update(linkedinAccounts)
-    .set({ proxyAllocationId: null })
-    .where(eq(linkedinAccounts.id, linkedinAccountId));
 }
 
 /** The address bound to an account, or null while one is still being ordered. */
