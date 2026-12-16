@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { toEngager, toCommenter, matchesIcp, toIntentLead, onTopic, isAsking, worksAtCompany, reactionAllowance } from "./miner.ts";
+import { toEngager, toCommenter, matchesIcp, toIntentLead, onTopic, isAsking, worksAtCompany, reactionAllowance, parseCard } from "./miner.ts";
 
 // Fixtures mirror the real reactor-row shape captured from the LinkedIn reactors modal
 // (name line, "View <name>'s profile" link, connection-degree noise, then the headline),
@@ -249,4 +249,56 @@ test("an out-of-network reactor row still yields the real headline", () => {
   assert.equal(e.fullName, "Ed Kost");
   assert.ok(e.headline.startsWith("Founder CookieInfo"), `got: ${e.headline}`);
   assert.ok(matchesIcp(["founder", "marketing manager"], e.headline), "the ICP now sees a real title");
+});
+
+test("a Portuguese search card yields the author, the headline and the post, not the screen reader heading", () => {
+  const card = {
+    href: "https://www.linkedin.com/in/joao-exemplo/",
+    text: [
+      "Publicação no feed", "", "João Exemplo", "", "• 3º e +", "",
+      "Ajudo empresas a gerir melhor com software de gestão", "", "2 sem • ", "", "Seguir", "",
+      "Qual ferramenta vocês usam para controlar o estoque? Estou perdido com planilhas.",
+    ].join("\n"),
+  };
+  const p = parseCard(card);
+  assert.ok(p);
+  assert.equal(p.fullName, "João Exemplo");
+  assert.ok(p.headline.startsWith("Ajudo empresas"), `got: ${p.headline}`);
+  assert.ok(p.body.startsWith("Qual ferramenta"), `got: ${p.body}`);
+});
+
+test("a first degree contact is dropped from a Portuguese card", () => {
+  const card = {
+    href: "https://www.linkedin.com/in/alguem/",
+    text: ["Publicação no feed", "Alguém Conhecido", "• 1º", "Diretor", "1 d •", "Seguir", "Texto"].join("\n"),
+  };
+  assert.equal(parseCard(card), null);
+});
+
+test("isAsking reads a Portuguese request for help and rejects a Portuguese broadcast", () => {
+  assert.equal(isAsking("Alguém indica um sistema de gestão para pequenas empresas?"), true);
+  assert.equal(isAsking("Estou perdido com planilhas e preciso de ajuda para organizar o estoque."), true);
+  assert.equal(isAsking("5 dicas para organizar seu estoque. Comente EU QUERO e receba o material."), false);
+});
+
+test("a reactor row of the rebuilt list takes the name from its first line, not from the link's sentence", () => {
+  const e = toEngager(
+    {
+      href: "https://www.linkedin.com/in/carlos-exemplo/",
+      aria: "Carlos Exemplo reagiu com Gostar, Conexão de 2º grau, Analista de Negócios",
+      text: "Carlos Exemplo  • 2º\n\nAnalista de Negócios na Acme\n\nSeguir",
+    },
+    "reaction:acme"
+  );
+  assert.ok(e);
+  assert.equal(e.fullName, "Carlos Exemplo");
+  assert.ok(e.headline.startsWith("Analista de Negócios"), `got: ${e.headline}`);
+});
+
+test("a first degree reactor is dropped from the rebuilt list", () => {
+  const e = toEngager(
+    { href: "https://www.linkedin.com/in/amigo/", aria: "", text: "Amigo Próximo  • 1º\n\nDiretor\n\nSeguir" },
+    "reaction:acme"
+  );
+  assert.equal(e, null);
 });
