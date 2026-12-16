@@ -43,6 +43,11 @@ export function byIcon(...icons: string[]): string {
     .join(", ");
 }
 
+/** The svg itself, whichever attribute carries the icon name, for code that climbs from it. */
+export function svgOf(...icons: string[]): string {
+  return icons.flatMap((icon) => [`svg[data-test-icon="${icon}" i]`, `svg[id="${icon}" i]`]).join(", ");
+}
+
 /** The view name first, the icon as the fallback for the older pages. */
 export function byViewOrIcon(views: string[], icons: string[]): string {
   return [byView(...views), byIcon(...icons)].filter(Boolean).join(", ");
@@ -91,10 +96,14 @@ export const ICON = {
    * proof could never fire, and the agent could pick a post it had already
    * liked and take the reaction back off it.
    */
-  like: ["thumbs-up-outline-small", "thumbs-up-outline-medium"],
-  comment: ["comment-small", "comment-medium"],
-  repost: ["repost-small", "repost-medium"],
-  sendPrivately: ["send-privately-small", "send-privately-medium"],
+  like: ["thumbs-up-outline-small", "thumbs-up-outline-medium", "thumbs-up-outline-feed-compact"],
+  comment: ["comment-small", "comment-medium", "comment-feed-compact", "comment-outline-feed-compact"],
+  repost: ["repost-small", "repost-medium", "repost-feed-compact", "arrows-swap-outline-feed-compact"],
+  sendPrivately: [
+    "send-privately-small",
+    "send-privately-medium",
+    "paper-plane-diagonal-outline-feed-compact",
+  ],
   connect: ["connect-small", "connect-medium"],
   follow: ["add-small"],
   compose: ["compose-medium", "compose-small"],
