@@ -344,3 +344,15 @@ test("a thin results page says the query is done", () => {
 test("a filled quota never buys another page", () => {
   assert.equal(wantsNextPage(10, 10, 0), false);
 });
+
+/** The Portuguese people search writes the degree as "• 2º", inside the name line or on its own. */
+test("the connection degree is cut from a Portuguese name", () => {
+  for (const degree of ["• 2º", "• 3º e +", "· 2nd", "2º"]) {
+    const v = toViewer({ href: HREF, text: `Carlos Pereira Lima ${degree}\nDiretor de operações\nSão Paulo` });
+    assert.equal(v?.fullName, "Carlos Pereira Lima", degree);
+    assert.equal(v?.headline, "Diretor de operações");
+  }
+  const split = toViewer({ href: HREF, text: "Maria Souza\n• 3º e +\nGerente de marketing\nSeguir" });
+  assert.equal(split?.fullName, "Maria Souza");
+  assert.equal(split?.headline, "Gerente de marketing");
+});

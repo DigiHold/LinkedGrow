@@ -165,13 +165,19 @@ export function toViewer(row: { href: string; text: string }): Engager | null {
     .split("\n")
     .map((l) => l.trim())
     .filter(Boolean)
-    .filter((l) => !/^[•·]/.test(l) && !/^·?\s*\d+(st|nd|rd|th)\+?$/i.test(l) && !/^(view|message|connect|follow)\b/i.test(l));
+    .filter(
+      (l) =>
+        !/^[•·]/.test(l) &&
+        !/^·?\s*\d+\s*(st|nd|rd|th|º|ª|°)(\s*e)?\s*\+?$/i.test(l) &&
+        !/^(view|message|connect|follow|seguir|conectar|enviar mensagem)\b/i.test(l)
+    );
   // LinkedIn prints the connection degree inside the name line on search
   // results, so leads were being stored as "Inga Fira-Jurkowska • 2nd" and
-  // every message would have opened with it.
+  // every message would have opened with it. After a bullet the degree is cut
+  // whatever the language writes it as ("2nd", "2º", "3º e +").
   const fullName = (lines[0] ?? "")
-    .replace(/\s*[•·]\s*\d+(st|nd|rd|th)\+?\s*$/i, "")
-    .replace(/\s*\b\d+(st|nd|rd|th)\+?\s*$/i, "")
+    .replace(/\s*[•·]\s*\d+[^•·\d]{0,6}$/, "")
+    .replace(/\s*\b\d+(st|nd|rd|th|º|ª|°)\+?\s*$/i, "")
     .trim();
   if (!fullName || fullName.length > 60) return null;
   return {
