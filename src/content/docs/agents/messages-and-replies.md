@@ -26,6 +26,10 @@ Every reply lands on the **Replies** page. The agent reads it and decides what k
 
 The Replies page shows which threads the agent is still handling and which are waiting for you, so nothing sits unanswered by accident.
 
+## Checking which replies led to business
+
+Mark a conversation **Booked a call**, **Became a client** or **Not a fit** in Replies. Open the agent's **Leads** tab and choose **Export CSV**. The **Step** column can still say `replied` for all 3 people. **Outcome** shows your latest choice as `meeting`, `customer` or `not_a_fit`. **Outcome recorded on** gives the UTC date you marked it. Both columns stay blank until you choose an outcome.
+
 ## Taking over yourself
 
 Any conversation can be taken over with the **Take over** button. You are asked to confirm, then the agent stops writing to that person entirely and the thread is yours. This is not reversible for that lead, which is why there is a confirmation step.
