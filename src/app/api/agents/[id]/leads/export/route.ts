@@ -73,6 +73,8 @@ export async function GET(
         signalUrl: agentLeads.signalUrl,
         step: agentLeads.step,
         foundAt: agentLeads.foundAt,
+        outcome: agentLeads.outcome,
+        outcomeAt: agentLeads.outcomeAt,
       })
       .from(agentLeads)
       .where(
@@ -96,6 +98,8 @@ export async function GET(
       "Signal link",
       "Step",
       "Found on",
+      "Outcome",
+      "Outcome recorded on",
     ];
     const body = rows.map((row) =>
       [
@@ -110,6 +114,8 @@ export async function GET(
         row.signalUrl,
         row.step,
         row.foundAt ? new Date(row.foundAt).toISOString().slice(0, 10) : "",
+        row.outcome,
+        row.outcomeAt?.toISOString().slice(0, 10),
       ]
         .map(cell)
         .join(",")
