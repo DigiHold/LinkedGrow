@@ -4,7 +4,9 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createClient } from "@libsql/client";
+import { getTableColumns } from "drizzle-orm";
 import { runMigrations } from "./migrate";
+import { agents } from "./schema";
 
 test("migrations apply once, in order, and are recorded", async () => {
   const dir = mkdtempSync(join(tmpdir(), "lg-mig-"));
@@ -33,4 +35,10 @@ test("the real migrations apply to an empty database", async () => {
   }
   const row = await client.execute("SELECT id, setup_completed FROM instance_settings");
   assert.equal(Number(row.rows[0]?.id), 1);
+
+  // Drizzle names every agent column in an insert, even when it uses the default.
+  const columns = await client.execute("PRAGMA table_info(agents)");
+  const migrated = new Set(columns.rows.map((r) => r.name));
+  const missing = Object.values(getTableColumns(agents)).map((c) => c.name).filter((name) => !migrated.has(name));
+  assert.deepEqual(missing, [], "agent columns missing from migrations");
 });
