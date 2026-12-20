@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { invalidateSessionUser } from "@/lib/auth-user";
 import { db } from "@/lib/db";
 import { users, passwordResetTokens } from "@/lib/db/schema";
-import { eq, and, gt } from "drizzle-orm";
+import { eq, and, gt, sql } from "drizzle-orm";
 import bcrypt from "bcryptjs";
 import { createHash } from "crypto";
 import { rateLimit, AUTH_RATE_LIMITS, getClientIP } from "@/lib/rate-limit";
@@ -103,6 +103,8 @@ export async function POST(request: NextRequest) {
       .set({
         password: hashedPassword,
         passwordChangedAt: new Date().toISOString(),
+        // The link came to the inbox, which confirms the address as well as a code would.
+        emailVerified: sql`COALESCE(${users.emailVerified}, ${Math.floor(Date.now() / 1000)})`,
         updatedAt: new Date(),
       })
       .where(eq(users.id, resetToken.userId));

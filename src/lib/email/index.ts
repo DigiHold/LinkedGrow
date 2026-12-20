@@ -11,6 +11,11 @@ export {
   teamInviteEmailText,
 } from "./templates/team-invite-email";
 export {
+  emailCodeSubject,
+  emailCodeEmailTemplate,
+  emailCodeEmailText,
+} from "./templates/email-code-email";
+export {
   networkNotificationInviteEmailTemplate,
   networkNotificationInviteEmailText,
 } from "./templates/network-notification-invite-email";
@@ -43,6 +48,11 @@ import {
   teamInviteEmailText,
 } from "./templates/team-invite-email";
 import {
+  emailCodeSubject,
+  emailCodeEmailTemplate,
+  emailCodeEmailText,
+} from "./templates/email-code-email";
+import {
   networkNotificationInviteEmailTemplate,
   networkNotificationInviteEmailText,
 } from "./templates/network-notification-invite-email";
@@ -70,6 +80,16 @@ export async function sendPasswordResetEmail({
     subject: "Reset your LinkedGrow password",
     html: resetPasswordEmailTemplate({ name, resetUrl, instanceName }),
     text: resetPasswordEmailText({ name, resetUrl }),
+  });
+}
+
+export async function sendEmailCodeEmail({ to, code }: { to: string; code: string }) {
+  const instanceName = await instanceBrandName();
+  return sendEmail({
+    to,
+    subject: emailCodeSubject(code),
+    html: emailCodeEmailTemplate({ code, instanceName }),
+    text: emailCodeEmailText({ code }),
   });
 }
 

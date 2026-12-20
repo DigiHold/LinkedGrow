@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Loader2, Mail, Lock, Shield, ArrowRight, Eye, EyeOff } from "lucide-react";
 import { isCloud } from "@/lib/edition";
 import { sanitizeCallbackUrl } from "@/lib/url";
+import { EmailCodeStep } from "@/components/auth/email-code-step";
 
 // Official Google G icon
 function GoogleIcon({ className }: { className?: string }) {
@@ -48,6 +49,8 @@ function SignInForm({ googleEnabled }: { googleEnabled: boolean }) {
   const [requires2FA, setRequires2FA] = useState(googleChallengeParam);
   const [googleChallenge, setGoogleChallenge] = useState(googleChallengeParam);
   const [showPassword, setShowPassword] = useState(false);
+  // An account created on the hosted service signs in once its email is confirmed.
+  const [awaitingCode, setAwaitingCode] = useState(false);
 
   const finishGoogleSignIn = async (redirectTo: string) => {
     await updateSession();
@@ -103,6 +106,17 @@ function SignInForm({ googleEnabled }: { googleEnabled: boolean }) {
           setIsLoading(false);
           return;
         }
+        if (errorCode === "EMAIL_NOT_VERIFIED") {
+          // A fresh code goes out as the step opens: the one from sign up may
+          // be long expired. The route waits a minute between two sends.
+          await fetch("/api/auth/verify-email/resend", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ email }),
+          }).catch(() => undefined);
+          setAwaitingCode(true);
+          return;
+        }
         // Map error codes to user-friendly messages
         if (errorCode === "CredentialsSignin" || errorCode === "Configuration") {
           setErrorMessage("Invalid email or password");
@@ -117,6 +131,16 @@ function SignInForm({ googleEnabled }: { googleEnabled: boolean }) {
     } finally {
       setIsLoading(false);
     }
+  };
+
+  const signInAfterCode = async () => {
+    const result = await signIn("credentials", { email, password, redirect: false });
+    if (result?.ok && !result.error) {
+      router.push(callbackUrl);
+      return;
+    }
+    setAwaitingCode(false);
+    setErrorMessage("Your email is confirmed. Please sign in again to continue.");
   };
 
   // LinkedIn OAuth went with the API in v2; Google keeps its own route.
@@ -218,6 +242,17 @@ function SignInForm({ googleEnabled }: { googleEnabled: boolean }) {
             </div>
           )}
 
+          {awaitingCode ? (
+            <EmailCodeStep
+              email={email.toLowerCase().trim()}
+              onVerified={signInAfterCode}
+              onBack={() => {
+                setAwaitingCode(false);
+                setErrorMessage("");
+              }}
+            />
+          ) : (
+          <>
           {/* Social Login Buttons, only on an instance with Google configured */}
           {!requires2FA && googleEnabled && (
             <>
@@ -346,6 +381,8 @@ function SignInForm({ googleEnabled }: { googleEnabled: boolean }) {
               )}
             </Button>
           </form>
+          </>
+          )}
 
           <div className="mt-6 text-center text-sm">
             <span className="text-slate-600 dark:text-slate-400">Don&apos;t have an account? </span>

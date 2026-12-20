@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Loader2, Mail, Lock, User, ArrowRight, Check, Eye, EyeOff, Sparkles } from "lucide-react";
 import { sanitizeCallbackUrl } from "@/lib/url";
 import { isCloud } from "@/lib/edition";
+import { EmailCodeStep } from "@/components/auth/email-code-step";
 
 type SocialProvider = "google" | null;
 
@@ -37,6 +38,8 @@ function SignUpForm({ googleEnabled }: { googleEnabled: boolean }) {
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [socialLoading, setSocialLoading] = useState<SocialProvider>(null);
+  // The hosted service mails a code before the new account can sign in.
+  const [awaitingCode, setAwaitingCode] = useState(false);
 
   // Check for OAuth error from URL
   useEffect(() => {
@@ -153,42 +156,51 @@ function SignUpForm({ googleEnabled }: { googleEnabled: boolean }) {
         return;
       }
 
-      const callbackUrl = sanitizeCallbackUrl(searchParams.get("callbackUrl"));
-      const plan = searchParams.get("plan") || "pro";
-      const interval = (searchParams.get("interval") as "month" | "year") || "month";
-      const coupon = searchParams.get("coupon") || undefined;
-      const ltd = searchParams.get("ltd");
-
-      /* Signed in on the way, then straight into the wizard, never into a
-         payment page. The card is asked at "Connect LinkedIn & launch",
-         after the agent is built and the value is on screen (4 signups,
-         0 cards on 2026-08-21 with the checkout-first flow). */
-      const signedIn = await signIn("credentials", { email, password, redirect: false });
-      if (signedIn?.ok && !ltd) {
-        const site = searchParams.get("website");
-        if (callbackUrl !== "/dashboard") {
-          router.push(callbackUrl);
-          return;
-        }
-        router.push(`/dashboard/agents/new${site ? `?website=${encodeURIComponent(site)}` : ""}`);
+      if (data.verifyEmail) {
+        setAwaitingCode(true);
         return;
       }
 
-      // Anything unexpected falls back to the old route rather than leaving
-      // somebody on a dead form: the account exists either way.
-      const signInParams = new URLSearchParams({ registered: "true" });
-      if (callbackUrl !== "/dashboard") signInParams.set("callbackUrl", callbackUrl);
-      signInParams.set("plan", plan);
-      signInParams.set("interval", interval);
-      if (coupon) signInParams.set("coupon", coupon);
-      if (ltd) signInParams.set("ltd", ltd);
-
-      router.push(`/sign-in?${signInParams.toString()}`);
+      await continueAfterAccount();
     } catch {
       setErrorMessage("An error occurred. Please try again.");
     } finally {
       setIsLoading(false);
     }
+  };
+
+  const continueAfterAccount = async () => {
+    const callbackUrl = sanitizeCallbackUrl(searchParams.get("callbackUrl"));
+    const plan = searchParams.get("plan") || "pro";
+    const interval = (searchParams.get("interval") as "month" | "year") || "month";
+    const coupon = searchParams.get("coupon") || undefined;
+    const ltd = searchParams.get("ltd");
+
+    /* Signed in on the way, then straight into the wizard, never into a
+       payment page. The card is asked at "Connect LinkedIn & launch",
+       after the agent is built and the value is on screen (4 signups,
+       0 cards on 2026-08-21 with the checkout-first flow). */
+    const signedIn = await signIn("credentials", { email, password, redirect: false });
+    if (signedIn?.ok && !ltd) {
+      const site = searchParams.get("website");
+      if (callbackUrl !== "/dashboard") {
+        router.push(callbackUrl);
+        return;
+      }
+      router.push(`/dashboard/agents/new${site ? `?website=${encodeURIComponent(site)}` : ""}`);
+      return;
+    }
+
+    // Anything unexpected falls back to the old route rather than leaving
+    // somebody on a dead form: the account exists either way.
+    const signInParams = new URLSearchParams({ registered: "true" });
+    if (callbackUrl !== "/dashboard") signInParams.set("callbackUrl", callbackUrl);
+    signInParams.set("plan", plan);
+    signInParams.set("interval", interval);
+    if (coupon) signInParams.set("coupon", coupon);
+    if (ltd) signInParams.set("ltd", ltd);
+
+    router.push(`/sign-in?${signInParams.toString()}`);
   };
 
   return (
@@ -245,6 +257,17 @@ function SignUpForm({ googleEnabled }: { googleEnabled: boolean }) {
               </div>
             )}
 
+            {awaitingCode ? (
+              <EmailCodeStep
+                email={email.toLowerCase().trim()}
+                onVerified={continueAfterAccount}
+                onBack={() => {
+                  setAwaitingCode(false);
+                  setErrorMessage("");
+                }}
+              />
+            ) : (
+            <>
             {/* Social Login Buttons, only on an instance with Google configured */}
             {googleEnabled && (
               <>
@@ -383,6 +406,8 @@ function SignUpForm({ googleEnabled }: { googleEnabled: boolean }) {
                 )}
               </Button>
             </form>
+            </>
+            )}
 
             <div className="mt-6 text-center text-sm">
               <span className="text-slate-600 dark:text-slate-400">Already have an account? </span>

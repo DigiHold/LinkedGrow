@@ -8,6 +8,8 @@ import { rateLimit, AUTH_RATE_LIMITS, getClientIP } from "@/lib/rate-limit";
 import { newUserPolicy, SIGNUPS_CLOSED_MESSAGE } from "@/lib/registration";
 import { isCloud } from "@/lib/edition";
 import { isThrowawayEmail } from "@/lib/reserved-email";
+import { emailVerificationRequired } from "@/lib/email-code";
+import { issueEmailCode } from "@/lib/email-verification";
 
 
 export async function POST(request: NextRequest) {
@@ -114,10 +116,14 @@ export async function POST(request: NextRequest) {
     const hashedPassword = await bcrypt.hash(password, 12);
 
     const userId = randomUUID();
+    // On the hosted service the account signs in once its owner has typed the
+    // code mailed below. Elsewhere the address counts as confirmed from the start.
+    const verifyEmail = emailVerificationRequired();
     await db.insert(users).values({
       id: userId,
       name: name,
       email: email,
+      emailVerified: verifyEmail ? null : new Date(),
       password: hashedPassword,
       // Cloud: no plan until Stripe says so. The trial is granted by Checkout
       // and its dates are written back by the webhook, so an account created
@@ -131,9 +137,20 @@ export async function POST(request: NextRequest) {
       updatedAt: new Date(),
     });
 
+    if (verifyEmail) {
+      // A failed send leaves the account waiting rather than failing the sign
+      // up: the code screen offers a new code, and so does the sign in page.
+      try {
+        await issueEmailCode({ id: userId, email });
+      } catch (error) {
+        console.error("[Register] Could not send the email code:", error instanceof Error ? error.message : "unknown");
+      }
+    }
+
     return NextResponse.json({
       success: true,
       message: "Account created successfully",
+      verifyEmail,
     });
   } catch (error) {
 return NextResponse.json(

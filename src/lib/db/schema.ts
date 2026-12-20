@@ -6,6 +6,16 @@ export const users = sqliteTable("users", {
   name: text("name"),
   email: text("email").notNull().unique(),
   emailVerified: integer("email_verified", { mode: "timestamp" }),
+  /**
+   * The 6 digit code a new account confirms its address with on the hosted
+   * service, stored as an HMAC so a database read never shows a usable code.
+   * Cleared once used, and after 5 wrong tries.
+   */
+  emailCodeHash: text("email_code_hash"),
+  emailCodeExpiresAt: integer("email_code_expires_at", { mode: "timestamp" }),
+  emailCodeAttempts: integer("email_code_attempts").notNull().default(0),
+  /** When the last code went out, so a resend waits a minute. */
+  emailCodeSentAt: integer("email_code_sent_at", { mode: "timestamp" }),
   image: text("image"),
   password: text("password"), // Hashed password for credentials auth
   /** How far the trial onboarding nudges have gone: 0 none, 1 day 2, 2 day 3, 3 day 4. */

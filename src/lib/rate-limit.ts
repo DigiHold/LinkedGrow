@@ -83,6 +83,13 @@ export const AUTH_RATE_LIMITS = {
     maxRequests: 6,
     windowMs: 60 * 1000,
   },
+  // Sending an email confirmation code costs a mail, and the code itself is
+  // limited per account. Five sends a quarter of an hour per address covers a
+  // person who asks twice, and stops a loop mailing every inbox it knows.
+  emailCodeSend: {
+    maxRequests: 5,
+    windowMs: 15 * 60 * 1000,
+  },
   // Allocating a dedicated address can place a paid order with the proxy
   // supplier, so this is money rather than compute. Ten an hour is far above
   // any real customer, who allocates once per LinkedIn account, and far below

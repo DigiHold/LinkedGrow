@@ -1,6 +1,7 @@
 import NextAuth, { CredentialsSignin, type NextAuthConfig } from "next-auth";
 import type { NextRequest } from "next/server";
 import Credentials from "next-auth/providers/credentials";
+import { emailVerificationRequired } from "@/lib/email-code";
 import { DrizzleAdapter } from "@auth/drizzle-adapter";
 import { db, users } from "./db";
 import { loadSessionUser, invalidateSessionUser, type SessionUser } from "./auth-user";
@@ -21,6 +22,10 @@ class TwoFactorRequiredError extends CredentialsSignin {
 
 class InvalidTwoFactorError extends CredentialsSignin {
   code = "Invalid 2FA code";
+}
+
+class EmailNotVerifiedError extends CredentialsSignin {
+  code = "EMAIL_NOT_VERIFIED";
 }
 
 /**
@@ -86,6 +91,13 @@ const authConfig: NextAuthConfig = {
         const isValidPassword = await bcrypt.compare(password, user.password);
         if (!isValidPassword) {
           throw new InvalidCredentialsError();
+        }
+
+        // The hosted service lets an account in once its owner has typed the
+        // code mailed to the address. Checked after the password, so the answer
+        // never tells a stranger whether an address has confirmed.
+        if (emailVerificationRequired() && !user.emailVerified) {
+          throw new EmailNotVerifiedError();
         }
 
         // Check 2FA if enabled
