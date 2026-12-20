@@ -67,3 +67,31 @@ test("a line that is only digits is a counter and never prose", () => {
   assert.ok(!out.includes("1,204"));
   assert.ok(out.includes("The real sentence survives"));
 });
+
+/** The rebuilt pages open the card with a screen reader heading and speak the account's language. */
+test("the card heading and the Portuguese controls are dropped, the author stays first", () => {
+  const raw = `Publicação no feed
+
+Maria Souza
+
+ • 2º
+
+Diretora de operações na Acme
+
+3 d •
+
+Nossa planilha de estoque não aguenta mais o volume de pedidos da loja.
+
+Seguir
+38
+Curtir
+Comentar
+Compartilhar
+Enviar`;
+  const post = splitAuthor(cleanPostText(raw));
+  assert.equal(post.author, "Maria Souza");
+  assert.ok(post.text.includes("planilha de estoque"));
+  for (const noise of ["Publicação no feed", "Seguir", "Curtir", "Comentar", "Compartilhar", "Enviar"]) {
+    assert.ok(!post.text.split("\n").includes(noise), `${noise} should be gone`);
+  }
+});

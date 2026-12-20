@@ -246,7 +246,9 @@ export async function readSocialCounts(page: Page): Promise<SocialCounts | null>
       // comment-feed-compact and repost-feed-compact are the bar served from 2026-10-27, which
       // renamed the icons and left this returning null on every post.
       const commentButton = hostOf(
-        document.querySelector('svg[id="comment-small" i], svg[id="comment-feed-compact" i]')
+        document.querySelector(
+          'svg[id="comment-small" i], svg[id="comment-feed-compact" i], svg[id="comment-outline-feed-compact" i]'
+        )
       );
       if (!commentButton) return null;
 
@@ -269,7 +271,9 @@ export async function readSocialCounts(page: Page): Promise<SocialCounts | null>
         ((commentButton.previousElementSibling?.querySelector("button") as HTMLElement | null) ??
           null);
       const repostHost = hostOf(
-        scope.querySelector('svg[id="repost-small" i], svg[id="repost-feed-compact" i]')
+        scope.querySelector(
+          'svg[id="repost-small" i], svg[id="repost-feed-compact" i], svg[id="arrows-swap-outline-feed-compact" i]'
+        )
       );
 
       /**

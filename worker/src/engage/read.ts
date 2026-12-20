@@ -1,5 +1,6 @@
 import type { Page } from "patchright";
 import type { PostToAnswer } from "./draft.ts";
+import { ICON, svgOf } from "../linkedin/locate.ts";
 
 /**
  * Reading the post, and only the post.
@@ -24,7 +25,7 @@ import type { PostToAnswer } from "./draft.ts";
 const LOOKS_LIKE_CHROME =
   /^(\d+\s+\w+|skip to|linkedin|home|my network|jobs|messaging|notifications|feed|for business|try premium)/i;
 
-const COMMENT_ICON = 'svg[id="comment-small" i], svg[data-test-icon="comment-small" i]';
+const COMMENT_ICON = svgOf(...ICON.comment);
 
 /**
  * Everything LinkedIn writes around a post that is not the post.
@@ -34,7 +35,7 @@ const COMMENT_ICON = 'svg[id="comment-small" i], svg[data-test-icon="comment-sma
  * whole lines cannot eat any of the author's words.
  */
 const CHROME_LINES =
-  /^(show translation|see more|…see more|follow|following|\+ follow|like|comment|repost|send|reply|load more comments|most relevant|most recent|feed post|activate to view larger image.*)$/i;
+  /^(show translation|see more|…see more|follow|following|\+ follow|like|comment|repost|send|reply|load more comments|most relevant|most recent|feed post|activate to view larger image.*|publicação no feed|publicacion en el feed|publicación en el feed|publication dans le fil d.actualité|beitrag im feed|post nel feed|seguir|… mais|…mais|mais|curtir|comentar|compartilhar|enviar|responder)$/i;
 
 /** A run of digits on its own line is a reaction or comment counter, never prose. */
 const COUNTER_LINE = /^[\d.,\s]+$/;
