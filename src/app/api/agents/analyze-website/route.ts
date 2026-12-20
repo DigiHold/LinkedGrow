@@ -3,6 +3,7 @@ import { auth } from "@/lib/auth";
 import { rateLimit } from "@/lib/rate-limit";
 import { checkAIRateLimit } from "@/lib/rate-limit";
 import { EDITION } from "@/lib/edition";
+import { BlockedUrlError, fetchPublicUrl, isPublicHost } from "@/lib/public-host";
 import { getInstanceSettings, resolveInstanceSecret } from "@/lib/instance-settings";
 import { chat, type AgentProvider } from "@shared/ai-client.ts";
 import { AGENT_PROVIDERS, isAgentProvider } from "@shared/ai-models.ts";
@@ -31,13 +32,6 @@ const MAX_HTML = 400_000;
 // Enough of a home page to know what is sold and to whom. Everything past this
 // is footer, cookie notice and nav, which cost tokens and add nothing.
 const MAX_TEXT = 8_000;
-
-/** Hosts that must never be fetched from the server: SSRF. */
-const BLOCKED = [
-  /^localhost$/i, /^127\./, /^10\./, /^172\.(1[6-9]|2\d|3[01])\./, /^192\.168\./,
-  /^169\.254\./, /^0\./, /^\[::1\]$/, /^\[fc/i, /^\[fd/i, /^\[fe80:/i,
-  /\.local$/i, /\.internal$/i,
-];
 
 function readableText(html: string): string {
   return html
@@ -158,7 +152,7 @@ export async function POST(request: NextRequest) {
     if (target.protocol !== "https:" && target.protocol !== "http:") {
       return NextResponse.json({ error: "Only HTTP and HTTPS addresses work here." }, { status: 400 });
     }
-    if (BLOCKED.some((pattern) => pattern.test(target.hostname.toLowerCase()))) {
+    if (!(await isPublicHost(target.hostname))) {
       return NextResponse.json({ error: "That address is not allowed." }, { status: 400 });
     }
 
@@ -178,17 +172,19 @@ export async function POST(request: NextRequest) {
 
     let page: Response;
     try {
-      page = await fetch(target.toString(), {
+      page = await fetchPublicUrl(target, {
         headers: {
           "User-Agent":
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
           Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
           "Accept-Language": "en-US,en;q=0.9",
         },
-        redirect: "follow",
         signal: AbortSignal.timeout(15000),
       });
-    } catch {
+    } catch (error) {
+      if (error instanceof BlockedUrlError) {
+        return NextResponse.json({ error: "That address is not allowed." }, { status: 400 });
+      }
       return NextResponse.json(
         { error: "That site took too long to answer. Check the address and try again." },
         { status: 502 },

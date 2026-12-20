@@ -5,6 +5,7 @@ import { users } from "@/lib/db/schema";
 import { eq } from "drizzle-orm";
 import { canAccessFeature, effectivePlan, type PlanId } from "@/lib/plans";
 import { checkAIRateLimit } from "@/lib/rate-limit";
+import { isPublicHost } from "@/lib/public-host";
 
 function detectContentType(url: string): "blog" | "webpage" {
   const blogIndicators = ["/blog/", "/post/", "/article/", "/posts/", "/articles/", "/p/", "/note/"];
@@ -159,29 +160,6 @@ return null;
 // Max HTML size: 2MB - keeps memory usage reasonable in serverless
 const MAX_HTML_SIZE = 2 * 1024 * 1024;
 
-// Block private/internal hosts so the route can't be abused as an open proxy.
-function isBlockedHost(hostname: string): boolean {
-  const h = hostname.toLowerCase();
-  return (
-    h === "localhost" ||
-    h.endsWith(".local") ||
-    h.endsWith(".internal") ||
-    h === "[::1]" ||
-    h === "[::]" ||
-    h.startsWith("[fc") ||
-    h.startsWith("[fd") ||
-    h.startsWith("[fe80:") ||
-    h.startsWith("[::ffff:") ||
-    /^127\./.test(h) ||
-    /^10\./.test(h) ||
-    /^172\.(1[6-9]|2\d|3[01])\./.test(h) ||
-    /^192\.168\./.test(h) ||
-    /^169\.254\./.test(h) ||
-    /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(h) ||
-    /^0\./.test(h)
-  );
-}
-
 export async function POST(request: NextRequest) {
   try {
     const session = await auth();
@@ -226,7 +204,7 @@ export async function POST(request: NextRequest) {
     if (parsedUrl.protocol !== "https:" && parsedUrl.protocol !== "http:") {
       return NextResponse.json({ error: "Only HTTP and HTTPS URLs are supported." }, { status: 400 });
     }
-    if (isBlockedHost(parsedUrl.hostname)) {
+    if (!(await isPublicHost(parsedUrl.hostname))) {
       return NextResponse.json({ error: "This URL is not allowed." }, { status: 400 });
     }
 
@@ -299,7 +277,7 @@ export async function POST(request: NextRequest) {
         if (nextUrl.protocol !== "https:" && nextUrl.protocol !== "http:") {
           return NextResponse.json({ error: "Only HTTP and HTTPS URLs are supported." }, { status: 400 });
         }
-        if (isBlockedHost(nextUrl.hostname)) {
+        if (!(await isPublicHost(nextUrl.hostname))) {
           return NextResponse.json({ error: "This URL is not allowed." }, { status: 400 });
         }
 
