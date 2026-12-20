@@ -207,6 +207,17 @@ export function effectivePlan(user: {
   return effectivePlanFor(EDITION, user);
 }
 
+/**
+ * No plan and no lifetime access: the account can pick a plan and little else.
+ * Takes the session user, whose plan is already the effective one (team owner,
+ * admin, self hosted). A scanner on 2026-12-20 signed up with a throwaway
+ * address and, with no card and no trial, created an API key and asked for
+ * upload URLs into the public bucket.
+ */
+export function hasNoPlan(user: { plan?: string | null; isLifetimeDeal?: boolean | null }): boolean {
+  return (user.plan ?? "free") === "free" && !user.isLifetimeDeal;
+}
+
 export function canAccessFeatureFor(
   edition: Edition,
   userPlan: PlanId,

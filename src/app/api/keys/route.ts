@@ -4,7 +4,7 @@ import { db, apiKeys, users } from "@/lib/db";
 import { eq } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { generateApiKey, ALL_SCOPES, ApiScope } from "@/lib/api-auth";
-import { canAccessFeature, PlanId } from "@/lib/plans";
+import { canAccessFeature, hasNoPlan, PlanId } from "@/lib/plans";
 
 // GET - List all API keys for the user
 export async function GET() {
@@ -62,6 +62,9 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "User not found" }, { status: 404 });
     }
 
+    if (hasNoPlan(session.user)) {
+      return NextResponse.json({ error: "Pick a plan to create API keys." }, { status: 403 });
+    }
 
     const body = await request.json();
     const { name, scopes } = body;

@@ -5,6 +5,7 @@ import { db } from "@/lib/db";
 import { media, users, posts } from "@/lib/db/schema";
 import { eq, and, inArray } from "drizzle-orm";
 import { nanoid } from "nanoid";
+import { hasNoPlan } from "@/lib/plans";
 import { rateLimit } from "@/lib/rate-limit";
 import {
   uploadToR2,
@@ -119,6 +120,10 @@ export async function POST(request: NextRequest) {
     const session = await auth();
     if (!session?.user?.email) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
+    if (hasNoPlan(session.user)) {
+      return NextResponse.json({ error: "Pick a plan to upload files." }, { status: 403 });
     }
 
     // Every upload costs disk or bucket space, so it is limited per user.

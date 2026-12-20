@@ -3,6 +3,7 @@ import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { users } from "@/lib/db/schema";
 import { eq } from "drizzle-orm";
+import { hasNoPlan } from "@/lib/plans";
 import { rateLimit } from "@/lib/rate-limit";
 import { getPresignedUploadUrl, isR2Configured, DIRECT_UPLOAD_UNAVAILABLE } from "@/lib/storage/r2";
 
@@ -20,6 +21,10 @@ export async function POST(request: NextRequest) {
     const session = await auth();
     if (!session?.user?.email) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
+    if (hasNoPlan(session.user)) {
+      return NextResponse.json({ error: "Pick a plan to upload files." }, { status: 403 });
     }
 
     // A presigned URL is an upload the bucket will accept, so it counts as one.
