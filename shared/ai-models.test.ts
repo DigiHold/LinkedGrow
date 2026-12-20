@@ -2,8 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { AGENT_PROVIDERS, AGENT_PROVIDER_IDS, isAgentProvider, priceFor } from "./ai-models.ts";
 
-test("five providers, each with a fast and a writer model that is priced", () => {
-  assert.deepEqual([...AGENT_PROVIDER_IDS].sort(), ["anthropic", "google", "grok", "kimi", "openai"]);
+test("six providers, each with a fast and a writer model that is priced", () => {
+  assert.deepEqual([...AGENT_PROVIDER_IDS].sort(), ["anthropic", "deepseek", "google", "grok", "kimi", "openai"]);
   for (const id of AGENT_PROVIDER_IDS) {
     const p = AGENT_PROVIDERS[id];
     assert.ok(p.prices[p.fast], `${id} fast model ${p.fast} has no price`);
