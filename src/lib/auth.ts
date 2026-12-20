@@ -155,6 +155,12 @@ const authConfig: NextAuthConfig = {
           return token;
         }
 
+        // The read worked and found no row: the account was deleted. Keeping
+        // the token kept a session alive for whoever held it, which is how the
+        // scanner accounts removed on 2026-12-20 could still call routes until
+        // their cookie expired. Null, for the reason given below.
+        if (!data) return null;
+
         if (data) {
           const { user: dbUser } = data;
 
