@@ -15,10 +15,13 @@ export function EmailCodeStep({
   email,
   onVerified,
   onBack,
+  extraFields,
 }: {
   email: string;
   onVerified: () => Promise<void>;
   onBack: () => void;
+  /** Choices made at sign up that only matter once the address is confirmed, such as a newsletter opt in. */
+  extraFields?: Record<string, boolean>;
 }) {
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
@@ -41,7 +44,7 @@ export function EmailCodeStep({
       const response = await fetch("/api/auth/verify-email", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, code }),
+        body: JSON.stringify({ ...extraFields, email, code }),
       });
       const data = (await response.json()) as { error?: string };
       if (!response.ok) {
