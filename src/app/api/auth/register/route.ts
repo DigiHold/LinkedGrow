@@ -6,6 +6,8 @@ import { randomUUID } from "crypto";
 
 import { rateLimit, AUTH_RATE_LIMITS, getClientIP } from "@/lib/rate-limit";
 import { newUserPolicy, SIGNUPS_CLOSED_MESSAGE } from "@/lib/registration";
+import { isCloud } from "@/lib/edition";
+import { isReservedTestEmail } from "@/lib/reserved-email";
 
 
 export async function POST(request: NextRequest) {
@@ -45,6 +47,15 @@ export async function POST(request: NextRequest) {
     const name = rawName ? String(rawName).trim().slice(0, 100) : null;
 
     if (!email.includes("@")) {
+      return NextResponse.json(
+        { error: "Please enter a valid email address" },
+        { status: 400 }
+      );
+    }
+
+    // A self hosted administrator may well create the first account as
+    // admin@example.com on a local box; only the public cloud refuses it.
+    if (isCloud() && isReservedTestEmail(email)) {
       return NextResponse.json(
         { error: "Please enter a valid email address" },
         { status: 400 }
