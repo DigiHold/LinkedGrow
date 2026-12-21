@@ -1,13 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { agents, agentLeads } from "@/lib/db/schema";
+import { agents, agentLeads, agentLeadOutcomes } from "@/lib/db/schema";
 import { and, desc, eq } from "drizzle-orm";
 import { loadSessionUser } from "@/lib/auth-user";
 import { rateLimit } from "@/lib/rate-limit";
 
 /**
- * The leads of one agent, as a CSV.
+ * The leads of one agent, as a CSV, or with ?history=1 every outcome recorded
+ * for them, newest first.
  *
  * Capped rather than unbounded: a full table scan streamed to a browser is the
  * cheapest way for one customer to make every other customer's requests slow.
@@ -22,8 +23,22 @@ function cell(value: unknown): string {
   return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 
+function csvResponse(agentName: string, kind: "leads" | "outcomes", header: string[], body: string[]) {
+  // The BOM keeps accented names readable when the file opens in Excel.
+  const csv = `﻿${[header.join(","), ...body].join("\r\n")}`;
+  const slug = agentName.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 40);
+
+  return new NextResponse(csv, {
+    headers: {
+      "Content-Type": "text/csv; charset=utf-8",
+      "Content-Disposition": `attachment; filename="${slug || "leads"}-${kind}.csv"`,
+      "Cache-Control": "no-store",
+    },
+  });
+}
+
 export async function GET(
-  _request: NextRequest,
+  request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
@@ -58,6 +73,38 @@ export async function GET(
       .limit(1);
     if (!agent) {
       return NextResponse.json({ error: "Agent not found" }, { status: 404 });
+    }
+
+    // Every change, so a booked call that became a client shows both steps.
+    if (request.nextUrl.searchParams.get("history") === "1") {
+      const changes = await db
+        .select({
+          profileUrl: agentLeads.profileUrl,
+          signalUrl: agentLeads.signalUrl,
+          outcome: agentLeadOutcomes.outcome,
+          recordedAt: agentLeadOutcomes.recordedAt,
+        })
+        .from(agentLeadOutcomes)
+        .innerJoin(agentLeads, eq(agentLeadOutcomes.leadId, agentLeads.id))
+        .where(
+          and(
+            eq(agentLeadOutcomes.agentId, id),
+            eq(agentLeadOutcomes.workspaceId, workspaceId)
+          )
+        )
+        .orderBy(desc(agentLeadOutcomes.id))
+        .limit(MAX_ROWS);
+
+      return csvResponse(
+        agent.name,
+        "outcomes",
+        ["Profile", "Signal link", "Outcome", "Recorded at (UTC)"],
+        changes.map((row) =>
+          [row.profileUrl, row.signalUrl, row.outcome, row.recordedAt?.toISOString()]
+            .map(cell)
+            .join(",")
+        )
+      );
     }
 
     const rows = await db
@@ -121,17 +168,7 @@ export async function GET(
         .join(",")
     );
 
-    // The BOM keeps accented names readable when the file opens in Excel.
-    const csv = `﻿${[header.join(","), ...body].join("\r\n")}`;
-    const slug = agent.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 40);
-
-    return new NextResponse(csv, {
-      headers: {
-        "Content-Type": "text/csv; charset=utf-8",
-        "Content-Disposition": `attachment; filename="${slug || "leads"}-leads.csv"`,
-        "Cache-Control": "no-store",
-      },
-    });
+    return csvResponse(agent.name, "leads", header, body);
   } catch {
     return NextResponse.json({ error: "Failed to export" }, { status: 500 });
   }

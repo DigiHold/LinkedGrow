@@ -297,6 +297,12 @@ export function LeadsTab({
         >
           Export CSV
         </a>
+        <a
+          href={`/api/agents/${agentId}/leads/export?history=1`}
+          className="rounded-lg border border-border bg-card px-3 py-2 text-xs font-semibold text-slate-700 transition-colors hover:border-blue-500 hover:text-blue-600 dark:text-slate-200"
+        >
+          Export outcome history
+        </a>
       </div>
 
       {!loading && leads.length === 0 ? (
