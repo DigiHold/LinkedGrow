@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { users } from "@/lib/db/schema";
-import { eq } from "drizzle-orm";
+import { posts, users } from "@/lib/db/schema";
+import { and, eq } from "drizzle-orm";
 import { hasNoPlan } from "@/lib/plans";
 import { rateLimit } from "@/lib/rate-limit";
 import { getPresignedUploadUrl, isR2Configured, DIRECT_UPLOAD_UNAVAILABLE } from "@/lib/storage/r2";
@@ -95,13 +95,32 @@ export async function POST(request: NextRequest) {
       }
     }
 
+    // The post id becomes a folder in the storage key, so it is the id of a post
+    // this user owns or nothing. A scanner sent "../../../probe" here on
+    // 2026-12-20; the media route already checked ownership, this one did not.
+    let ownedPostId: string | undefined;
+    if (postId !== undefined && postId !== null && postId !== "") {
+      if (typeof postId !== "string" || postId.length > 64) {
+        return NextResponse.json({ error: "Post not found" }, { status: 404 });
+      }
+      const [post] = await db
+        .select({ id: posts.id })
+        .from(posts)
+        .where(and(eq(posts.id, postId), eq(posts.userId, user.id)))
+        .limit(1);
+      if (!post) {
+        return NextResponse.json({ error: "Post not found" }, { status: 404 });
+      }
+      ownedPostId = post.id;
+    }
+
     let presigned: { uploadUrl: string; key: string; publicUrl: string };
     try {
       presigned = await getPresignedUploadUrl({
         fileName,
         contentType,
         userId: user.id,
-        postId,
+        postId: ownedPostId,
       });
     } catch (error) {
       if (error instanceof Error && error.message === DIRECT_UPLOAD_UNAVAILABLE) {

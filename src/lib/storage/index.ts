@@ -3,6 +3,9 @@ import { isCloud } from "@/lib/edition";
 import { getInstanceSettings, instanceSecrets, type InstanceSettings } from "@/lib/instance-settings";
 import { LocalStorage, storageRoot } from "./local";
 import { S3Storage } from "./s3";
+import { generateStorageKey } from "./key";
+
+export { generateStorageKey, isStorageKeySegment } from "./key";
 
 export interface PutResult {
   key: string;
@@ -94,17 +97,6 @@ export interface UploadResult {
   size: number;
 }
 
-/** A unique key for a user's file: under the post when there is one, under uploads otherwise. */
-export function generateStorageKey(userId: string, fileName: string, postId?: string): string {
-  const timestamp = Date.now();
-  const random = Math.random().toString(36).substring(2, 8);
-  const sanitizedName = fileName.replace(/[^a-zA-Z0-9.-]/g, "_").substring(0, 50);
-
-  if (postId) {
-    return `users/${userId}/posts/${postId}/${timestamp}-${random}-${sanitizedName}`;
-  }
-  return `users/${userId}/uploads/${timestamp}-${random}-${sanitizedName}`;
-}
 
 export async function uploadToR2(fileBuffer: Buffer, options: UploadOptions): Promise<UploadResult> {
   const storage = await getStorage();
