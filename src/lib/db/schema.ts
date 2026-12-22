@@ -1546,6 +1546,26 @@ export const agentLeads = sqliteTable("agent_leads", {
   ),
 ]);
 
+// Written by a trigger on agent_leads, never by the app. Read the profile and
+// signal links from the lead.
+export const agentLeadOutcomes = sqliteTable("agent_lead_outcomes", {
+  id: integer("id").primaryKey(),
+  workspaceId: text("workspace_id")
+    .notNull()
+    .references(() => users.id, { onDelete: "cascade" }),
+  agentId: text("agent_id")
+    .notNull()
+    .references(() => agents.id, { onDelete: "cascade" }),
+  leadId: text("lead_id")
+    .notNull()
+    .references(() => agentLeads.id, { onDelete: "cascade" }),
+  outcome: text("outcome", { enum: ["meeting", "customer", "not_a_fit"] }).notNull(),
+  recordedAt: integer("recorded_at", { mode: "timestamp" }),
+}, (table) => [
+  index("idx_lead_outcomes_agent").on(table.workspaceId, table.agentId, table.id),
+  index("idx_lead_outcomes_lead").on(table.leadId),
+]);
+
 // Today's queue. The message body is stored rather than generated at send time,
 // because section 7b requires the user to read and edit it beforehand.
 export const agentQueue = sqliteTable("agent_queue", {
