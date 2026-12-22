@@ -86,7 +86,7 @@ That file is `.mcp.json` in your project for **Claude Code**, and `mcp.json` for
 
 **ChatGPT** and other assistants that connect through a settings screen ask for the same three things: the URL above, bearer token authentication, and the key itself pasted as the token.
 
-Once connected, ask the assistant to list its tools. Seeing 26 LinkedGrow tools means the handshake worked.
+Once connected, ask the assistant to list its tools. Seeing 27 LinkedGrow tools means the handshake worked.
 
 ## What the assistant can do
 
@@ -96,7 +96,7 @@ The tools cover the whole product, grouped roughly as follows.
 
 **Leads.** Point an agent at a market in plain language, list what it has found with the match score and the signal that surfaced each person, and pull one lead in full with the post they wrote.
 
-**Replies.** Read who answered, and draft a response in your trained voice for you to approve.
+**Replies.** Read who answered, and draft a response in your trained voice for you to approve. Tell it how a conversation ended and it marks the lead as a booked call, a new client or not a fit, the same choice as on the Replies page. It can then list only the leads with a given outcome.
 
 **Content.** Write a post, save it, update it, generate an image, build a carousel, and schedule one post or a whole week at once.
 
