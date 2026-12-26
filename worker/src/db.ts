@@ -281,6 +281,7 @@ export async function loadRunnableAgents(): Promise<AgentContext[]> {
          * company, and only the person is in front of us.
          */
         icpKeywords: parseList(r.job_roles),
+        chosenRoles: parseList(r.job_roles),
         industries: parseList(r.industries),
         /**
          * The countries the customer chose, as ISO codes. Empty is worldwide.

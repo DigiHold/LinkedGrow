@@ -48,6 +48,61 @@ export interface LeadProfile {
   avatarUrl: string | null;
 }
 
+/** Fixed labels of the card, which are neither a headline nor a place. */
+const CARD_NOISE =
+  /^(contact info|see contact info|add profile section|add section|open to|enhance profile|resources|message|more|follow|connect|pending|\d[\d,.\s]*(followers|connections|abonnés|relations))/i;
+
+/**
+ * The headline, the place and the degree, out of the lines of the top card.
+ *
+ * The card reads name, pronouns, degree, headline, place, contact link, and any
+ * of them can be missing. Counting lines from the name took "She/Her" for the
+ * headline and the headline for the place, so 4 of the first 6 people of an
+ * agent were closed on 2026-12-26 as people whose country LinkedIn does not say.
+ * The degree and the contact link are the two fixed points: pronouns only ever
+ * sit before the first, and the place is what stands right before the second.
+ */
+export function readTopcard(
+  lines: string[],
+  name: string,
+  contact = ""
+): { headline: string | null; location: string | null; degree: string | null } {
+  const at = lines.indexOf(name);
+  if (at < 0) return { headline: null, location: null, degree: null };
+
+  const isDot = (line: string): boolean => /^[·•]$/.test(line);
+  let from = at + 1;
+  let degree: string | null = null;
+  for (let i = at + 1; i < Math.min(at + 5, lines.length); i++) {
+    const found = /^(?:[·•]\s*)?(\d\p{L}{0,3})\+?$/u.exec(lines[i] as string);
+    if (!found) continue;
+    degree = (found[1] ?? "").toLowerCase();
+    from = i + 1;
+    break;
+  }
+  // No degree on the card: the pronouns are then the line right under the name.
+  if (!degree && /^\p{L}{1,5}(\/\p{L}{1,5}){1,2}$/u.test(lines[from] ?? "")) from += 1;
+
+  const link = contact ? lines.indexOf(contact, from) : -1;
+  const until = link >= 0 ? link : Math.min(at + 9, lines.length);
+  const written = lines
+    .slice(from, until)
+    .filter((line) => !isDot(line) && !CARD_NOISE.test(line) && !/^\(.*\)$/.test(line));
+
+  if (link >= 0) {
+    // With the link in sight nothing has to be guessed, and a card with one line has no headline or no
+    // place: a place is what LinkedIn always prints, so the one line is the place.
+    const location = written.length > 0 ? (written[written.length - 1] as string) : null;
+    return { headline: written.length > 1 ? (written[0] as string) : null, location, degree };
+  }
+  const headline = written.find((line) => line.length <= 220) ?? null;
+  const location =
+    written
+      .slice(headline ? written.indexOf(headline) + 1 : 0)
+      .find((line) => line.length <= 100 && !/[.!?]$/.test(line)) ?? null;
+  return { headline, location, degree };
+}
+
 /**
  * Reads one profile. Returns null only when the page did not load as a profile.
  *
@@ -95,39 +150,14 @@ export async function readLeadProfile(
           '[componentkey^="ProfileVerificationTriggerRef-"]'
         ) as HTMLElement | null
       )?.innerText?.trim() ||
-      (document.title.split("|")[0] ?? "").trim();
+      // Only a verified member has that component. The card's own heading is next, and the page title
+      // last, without the count of unread notifications LinkedIn writes in front of it.
+      (topcard?.querySelector("h1, h2") as HTMLElement | null)?.innerText?.trim() ||
+      (document.title.split("|")[0] ?? "").replace(/^\(\d+\+?\)\s*/, "").trim();
 
     const top = linesOf(topcard);
-    const at = top.findIndex((l) => l === name);
-
-    // Headline: the first line under the name that is not the connection
-    // degree, not a maiden name in brackets, and not one of the fixed labels.
-    let headline: string | null = null;
-    let location: string | null = null;
-    let degree: string | null = null;
-    const noise =
-      /^(contact info|see contact info|add profile section|add section|open to|enhance profile|resources|message|more|follow|connect|pending|\d[\d,.\s]*(followers|connections|abonnés|relations))/i;
-    if (at >= 0) {
-      for (let i = at + 1; i < Math.min(at + 9, top.length); i++) {
-        const line = top[i] as string;
-        const asDegree = /^(·\s*)?(1st|2nd|3rd|1er|2e|3e)\+?$/i.exec(line);
-        if (asDegree) {
-          degree = (asDegree[2] ?? "").toLowerCase();
-          continue;
-        }
-        if (line === "·" || noise.test(line) || /^\(.*\)$/.test(line)) continue;
-        if (!headline && line.length <= 220) {
-          headline = line;
-          continue;
-        }
-        // The location is the line after the headline, and it is the one that
-        // reads like a place: comma separated and short.
-        if (headline && !location && line.length <= 100 && !/[.!?]$/.test(line)) {
-          location = line;
-          break;
-        }
-      }
-    }
+    const contact =
+      (topcard?.querySelector('a[href*="contact-info"]') as HTMLElement | null)?.innerText?.trim() ?? "";
 
     // The bio. Its own card, minus the "About" heading LinkedIn prints inside it.
     const aboutCard = bySuffix("About");
@@ -213,18 +243,19 @@ export async function readLeadProfile(
     const img = holder?.querySelector("img") as HTMLImageElement | null;
     const photo = img?.src ? widest(img) : "";
 
-    return { name, headline, location, degree, about, followers, recentPosts, photo };
+    return { name, top, contact, about, followers, recentPosts, photo };
   });
 
   const fullName = read.name || null;
+  const card = readTopcard(read.top, read.name, read.contact);
   return {
     profileId,
     profileUrl: `https://www.linkedin.com/in/${profileId}/`,
     fullName,
     firstName: fullName ? (fullName.split(/\s+/)[0] ?? null) : null,
-    headline: read.headline || null,
-    location: read.location || null,
-    degree: read.degree || null,
+    headline: card.headline,
+    location: card.location,
+    degree: card.degree,
     about: read.about || null,
     followers: read.followers ?? null,
     recentPosts: read.recentPosts ?? [],

@@ -288,7 +288,7 @@ export async function reviseMemory(ctx: AgentContext): Promise<Memory | null> {
    * relearning it.
    */
   const proposedFits = trim(parsed.fits, CAP.fits);
-  const sellsWhatWeSell = proposedFits.filter((f) => competesWith(f, sells).competes);
+  const sellsWhatWeSell = proposedFits.filter((f) => competesWith(f, sells, ctx.cfg.leads.chosenRoles).competes);
   const cleanFits = proposedFits.filter((f) => !sellsWhatWeSell.includes(f));
   if (sellsWhatWeSell.length) {
     log("kept a rival out of the memory", {

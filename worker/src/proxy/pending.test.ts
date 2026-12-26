@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createClient } from "@libsql/client";
 import { db, setDbForTests } from "../db.ts";
-import { nextAttemptAfter, pendingToFulfil } from "./fulfil.ts";
+import { claimFromPool, nextAttemptAfter, pendingToFulfil } from "./fulfil.ts";
 
 async function freshDb(): Promise<void> {
   setDbForTests(createClient({ url: ":memory:" }));
@@ -12,11 +12,12 @@ async function freshDb(): Promise<void> {
        stripe_subscription_id TEXT, is_lifetime_deal INTEGER NOT NULL DEFAULT 0,
        is_admin INTEGER NOT NULL DEFAULT 0, deal_source TEXT,
        address_credits INTEGER NOT NULL DEFAULT 0)`,
-    `CREATE TABLE linkedin_accounts (id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL)`,
+    `CREATE TABLE linkedin_accounts (
+       id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, proxy_allocation_id TEXT, updated_at INTEGER)`,
     `CREATE TABLE proxy_allocations (
        id TEXT PRIMARY KEY, workspace_id TEXT, country TEXT NOT NULL,
        provider_ref TEXT, status TEXT NOT NULL, linkedin_account_id TEXT,
-       created_at INTEGER NOT NULL)`,
+       expires_at INTEGER, created_at INTEGER NOT NULL, updated_at INTEGER)`,
   ]);
 }
 
@@ -129,4 +130,28 @@ test("a row that keeps failing is tried less and less often", () => {
   assert.equal(nextAttemptAfter(2, now), now + 120_000);
   assert.equal(nextAttemptAfter(3, now), now + 240_000);
   assert.equal(nextAttemptAfter(20, now), now + 30 * 60_000);
+});
+
+/**
+ * On 2026-12-26 an account that asked for a new address was given back the one it had just returned,
+ * which the supplier had cut five weeks before.
+ */
+test("an address that has lapsed is never handed out as a spare", async () => {
+  await freshDb();
+  const now = Math.floor(Date.now() / 1000);
+  await waiting("order", "subscriber", 1);
+  const spare = (id: string, expires: number) =>
+    db().execute({
+      sql: `INSERT INTO proxy_allocations (id, country, provider_ref, status, expires_at, created_at)
+            VALUES (?, 'FR', 'ref', 'active', ?, 1)`,
+      args: [id, expires],
+    });
+  await spare("lapsed", now - 86_400);
+  await spare("lapsing", now + 86_400);
+  assert.equal(await claimFromPool({ id: "order", country: "FR" }), false);
+
+  await spare("good", now + 20 * 86_400);
+  assert.equal(await claimFromPool({ id: "order", country: "FR" }), true);
+  const { rows } = await db().execute("SELECT proxy_allocation_id FROM linkedin_accounts WHERE id = 'acct-order'");
+  assert.equal(rows[0]?.proxy_allocation_id, "good");
 });

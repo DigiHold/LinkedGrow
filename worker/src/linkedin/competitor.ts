@@ -125,8 +125,15 @@ export interface Rivalry {
  * Both halves are required. Sharing a category phrase with somebody who works
  * IN that category is normal and is often exactly the person to talk to; it
  * only disqualifies them when they also own the thing.
+ *
+ * `buyers` is the job roles the customer chose. A category word that is also in
+ * the name of a chosen role is how the buyers describe themselves, so it proves
+ * nothing: an agent selling WordPress plugins to WordPress developers zeroed a
+ * "Seattle Web Designer | WordPress | Website Care Plans | Owner" as a rival on
+ * 2026-12-26. Those words are set aside, and a headline that shares nothing else
+ * goes to the scorer, which reads the whole of it and is told the same rule.
  */
-export function competesWith(headline: string, ownProduct: string): Rivalry {
+export function competesWith(headline: string, ownProduct: string, buyers: string[] = []): Rivalry {
   const head = (headline ?? "").trim();
   const own = (ownProduct ?? "").trim();
   if (!head || own.length < 12) return { competes: false, overlap: [] };
@@ -153,9 +160,14 @@ export function competesWith(headline: string, ownProduct: string): Rivalry {
     }
   }
 
+  // What is left once the buyers' own words are set aside still proves a rival:
+  // "WordPress plugins" does where "WordPress" alone does not.
+  const theirOwnWords = categoryTerms(buyers.join(" . "));
+  const telling = overlap.filter((term) => !theirOwnWords.has(term));
+
   // One shared bigram, or one shared category word, is enough once the person
   // is already known to own a product.
-  return { competes: overlap.length > 0, overlap: overlap.slice(0, 3) };
+  return { competes: telling.length > 0, overlap: telling.slice(0, 3) };
 }
 
 /**

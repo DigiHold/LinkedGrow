@@ -1207,7 +1207,7 @@ export async function scorePass(ctx: AgentContext): Promise<void> {
      * 2026-08-08 as tests. It fires only when the person both owns a product
      * and shares a category phrase with ours.
      */
-    const rivalry = competesWith(headline, sells);
+    const rivalry = competesWith(headline, sells, ctx.cfg.leads.chosenRoles);
     if (rivalry.competes) {
       await setLeadScore(ctx, String(row.id), 0, rivalryReason(rivalry.overlap));
       rivals += 1;

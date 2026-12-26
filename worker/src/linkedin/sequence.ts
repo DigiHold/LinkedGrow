@@ -771,6 +771,19 @@ async function sendNewConnects(
        * that decides whether a DM may be sent, so the two can never disagree.
        */
       const reachable = await deps.actions.canMessageNow(p).catch(() => false);
+      /**
+       * Unless the customer asked to leave their connections alone. The miner
+       * drops those by the degree printed beside the name, and the rebuilt
+       * comment thread prints none, so the profile is the first place it shows.
+       * People who engaged with the customer's own posts are the exception the
+       * miner makes too.
+       */
+      if (reachable && cfg.skipConnected && !(p.source ?? "").startsWith("own:")) {
+        await setProspectStatus(db, p.id, STATUS.skipped);
+        log(`${label(p)} is already connected, and this agent leaves connections alone.`);
+        await pause();
+        continue;
+      }
       if (reachable) {
         await setProspectStatus(db, p.id, STATUS.connected);
         log(`${label(p)} is already connected, so the agent skips the invitation and writes to them.`);

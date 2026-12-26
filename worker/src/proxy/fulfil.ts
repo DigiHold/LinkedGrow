@@ -205,13 +205,21 @@ export async function checkExit(host: string, port: number, user: string, pass: 
  * one returned by a cancelled account, or one bought and never assigned. The
  * UPDATE names the free row in its WHERE clause, so two passes racing for the
  * same spare means exactly one of them gets it.
+ *
+ * An address the supplier has already cut is not a spare. On 2026-12-26 one
+ * that lapsed on November 17 was handed back to the account that had just
+ * returned it, and the account was shown as ready. The three days are the
+ * margin the app keeps too, enough for the daily renewal to pick it up.
  */
-async function claimFromPool(row: { id: string; country: string }): Promise<boolean> {
+const SPARE_MARGIN_S = 3 * 86_400;
+
+export async function claimFromPool(row: { id: string; country: string }): Promise<boolean> {
   const { rows } = await db().execute({
     sql: `SELECT id FROM proxy_allocations
            WHERE status = 'active' AND linkedin_account_id IS NULL AND country = ?
+             AND expires_at > ?
            ORDER BY created_at LIMIT 1`,
-    args: [row.country],
+    args: [row.country, Math.floor(Date.now() / 1000) + SPARE_MARGIN_S],
   });
   const spare = rows[0];
   if (!spare) return false;

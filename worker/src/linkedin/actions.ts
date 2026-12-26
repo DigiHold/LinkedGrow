@@ -87,8 +87,8 @@ const SEL = {
      is the one with the close icon, the note control is the first of the rest,
      and the send control is the last enabled one. */
   dialogDismiss: byIcon(...ICON.close),
-  noteBox: 'textarea[name="message"], #custom-message, [role="dialog"] textarea',
-  dialogButton: '[role="dialog"] button, [role="alertdialog"] button',
+  noteBox:
+    'textarea[name="message"], #custom-message, [role="dialog"] textarea, dialog[open] textarea, dialog[open] [contenteditable="true"]',
   // Renamed by LinkedIn: the control now reads "Reaction button state: Like".
   // The old names are kept behind it because they cost nothing and an older
   // layout should still work. Verified on the live page 2026-07-31.
@@ -291,11 +291,94 @@ export async function inviteHref(
 }
 
 /**
+ * The Connect control of the rebuilt profile, and what it says about this person.
+ *
+ * Read off live profiles on 2026-12-26. The anchor to /preload/custom-invite/ is
+ * gone: Connect is an element whose href is a plain page and whose
+ * `componentkey` carries the member and the state of the invitation,
+ * `ConnectButtonstate:invitation:urn:li:member:<id>_connect`, or `_pending`
+ * once one is out. Every such profile was closed as follow-only and no
+ * invitation left at all.
+ *
+ * The key names a member number this code never sees elsewhere, so WHERE the
+ * control sits is what makes it this person's: inside their own top card, or in
+ * the menu their top card just opened. The sidebar carries one Connect per
+ * suggested stranger, all of them outside both.
+ */
+const TOPCARD = '[componentkey$="Topcard"]';
+const INVITATION = '[componentkey^="ConnectButtonstate:invitation:"]';
+
+export type InvitationState = "connect" | "pending" | null;
+
+/** The state LinkedIn wrote at the end of an invitation key. */
+export function invitationState(componentKey: string | null | undefined): InvitationState {
+  const state = /^ConnectButtonstate:invitation:.+_([a-z]+)$/i.exec(componentKey ?? "")?.[1];
+  return state === "connect" || state === "pending" ? state : null;
+}
+
+/** Whether the page that loaded is the profile that was asked for. */
+export function landedOn(pageUrl: string, slug: string | null): boolean {
+  const landed = /\/in\/([^/?#]+)/.exec(pageUrl)?.[1];
+  if (!landed || !slug) return false;
+  const plain = (value: string): string => {
+    try {
+      return decodeURIComponent(value).toLowerCase();
+    } catch {
+      return value.toLowerCase();
+    }
+  };
+  return plain(landed) === plain(slug);
+}
+
+async function invitationControl(
+  page: Page,
+  slug: string | null
+): Promise<{ state: InvitationState; control: Locator | null }> {
+  const nothing = { state: null, control: null };
+  // A member id in the stored address redirects to the name in the address bar,
+  // so only an address written as a name can be compared.
+  if (slug && !/^ACoA/.test(slug) && !landedOn(page.url(), slug)) return nothing;
+
+  const read = async (scope: Locator) => {
+    const controls = scope.locator(INVITATION);
+    const n = await controls.count().catch(() => 0);
+    for (let i = 0; i < n; i++) {
+      const control = controls.nth(i);
+      const state = invitationState(await control.getAttribute("componentkey").catch(() => null));
+      if (state && (await control.isVisible().catch(() => false))) return { state, control };
+    }
+    return nothing;
+  };
+
+  const card = page.locator(`main ${TOPCARD}`).first();
+  if ((await card.count().catch(() => 0)) === 0) return nothing;
+  const onCard = await read(card);
+  if (onCard.state) return onCard;
+
+  // Message or Follow took the first place, so Connect sits in the card's own menu.
+  const triggers = card.locator("button[aria-expanded], button[aria-haspopup]");
+  const n = await triggers.count().catch(() => 0);
+  for (let i = 0; i < n; i++) {
+    const trigger = triggers.nth(i);
+    if (!(await trigger.isVisible().catch(() => false))) continue;
+    const box = await trigger.boundingBox().catch(() => null);
+    if (!box || box.height < 24) continue;
+    await clickThrough(page, trigger);
+    const menu = page.locator('[role="menu"]').filter({ has: page.locator(INVITATION) }).first();
+    await menu.waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
+    const inMenu = await read(menu);
+    if (inMenu.state) return inMenu;
+    await page.keyboard.press("Escape").catch(() => {});
+  }
+  return nothing;
+}
+
+/**
  * The visible invite modal, or null. LinkedIn ships hidden video-player dialogs (vjs-*) on profile
  * pages, so matching div[role="dialog"] alone picks up an empty modal that has no buttons.
  */
 async function inviteModal(page: Page): Promise<Locator | null> {
-  const modals = page.locator('.artdeco-modal, div[role="dialog"]:not([class*="vjs-"])');
+  const modals = page.locator('.artdeco-modal, div[role="dialog"]:not([class*="vjs-"]), dialog[open]');
   const n = await modals.count();
   for (let i = 0; i < n; i++) {
     const m = modals.nth(i);
@@ -363,7 +446,8 @@ async function dialogControls(
     };
   }
 
-  const buttons = modal.locator(SEL.dialogButton);
+  // Plain, because the modal is the scope: a selector naming the dialog again looks for a second one inside it.
+  const buttons = modal.locator("button");
   const count = await buttons.count().catch(() => 0);
   const usable: Locator[] = [];
   for (let i = 0; i < count; i += 1) {
@@ -374,12 +458,16 @@ async function dialogControls(
       .evaluate((el) => !!el.querySelector("svg[id*='close'], svg[data-test-icon*='close']"))
       .catch(() => false);
     if (closes) continue;
+    // On the rebuilt dialog the dismiss is a bare icon with only a label to it.
+    const written = await button.innerText().catch(() => "");
+    if (!written.trim() && (await button.getAttribute("aria-label").catch(() => null))) continue;
     usable.push(button);
   }
-  return {
-    commit: usable[usable.length - 1] ?? null,
-    secondary: usable.length > 1 ? (usable[0] ?? null) : null,
-  };
+  // The rebuilt invite dialog writes "Add a note" as a link beside a single button.
+  const link = modal.locator("a").first();
+  const further =
+    usable.length > 1 ? (usable[0] ?? null) : (await link.count().catch(() => 0)) > 0 ? link : null;
+  return { commit: usable[usable.length - 1] ?? null, secondary: further };
 }
 
 /** Waits for a control to become pressable, because LinkedIn enables it late. */
@@ -580,8 +668,13 @@ export function browserActions(page: Page): LinkedInActions {
          it says two different things: an invitation already out, or a profile
          that offers nothing but Follow. LinkedIn's own sent list separates
          them, and it is only asked when the answer matters. */
-      const href = await inviteHref(page, slug);
-      if (!href) {
+      const { state, control } = await invitationControl(page, slug);
+      if (state === "pending") {
+        log(`sendConnect: invite to ${p.first_name} is already pending.`);
+        return "already-pending";
+      }
+      const href = control ? null : await inviteHref(page, slug);
+      if (!href && !control) {
         if (await inviteIsOut(page, slug)) {
           log(`sendConnect: invite to ${p.first_name} is already pending.`);
           return "already-pending";
@@ -591,7 +684,9 @@ export function browserActions(page: Page): LinkedInActions {
       }
 
       await dwell(700, 1500);
-      await page.goto(new URL(href, "https://www.linkedin.com").toString(), { waitUntil: "domcontentloaded" }).catch(() => {});
+      if (control) await clickThrough(page, control);
+      else if (href)
+        await page.goto(new URL(href, "https://www.linkedin.com").toString(), { waitUntil: "domcontentloaded" }).catch(() => {});
       await dwell(2000, 3200);
 
       const modal = await inviteModal(page);
@@ -627,7 +722,12 @@ export function browserActions(page: Page): LinkedInActions {
          profile is loaded again, and an invitation that left takes the invite
          link with it. */
       await goToProfile(p);
-      const stillInvitable = await inviteHref(page, slug);
+      const after = await invitationControl(page, slug);
+      if (after.state === "pending") return "sent";
+      /* The rebuilt profile always says where an invitation stands, so its silence is a page that did
+         not load, and the list of sent invitations is asked instead of assuming the best. */
+      if (control && !after.state) return (await inviteIsOut(page, slug)) ? "sent" : "failed";
+      const stillInvitable = after.state === "connect" || (await inviteHref(page, slug));
       if (stillInvitable) {
         log(`sendConnect: pressed Send but ${p.first_name} can still be invited, so nothing left.`);
         return "failed";
@@ -818,7 +918,7 @@ export function browserActions(page: Page): LinkedInActions {
         await dwell(600, 1400);
         // The confirmation dialog's action is its last enabled button, the same
         // structural rule the invite dialog uses.
-        const confirm = await dialogControls(page.locator('div[role="dialog"]').first(), SEL.dialogDismiss);
+        const confirm = await dialogControls(page.locator('div[role="dialog"], dialog[open]').first(), SEL.dialogDismiss);
         if (await pressable(confirm.commit)) await clickHumanLocator(page, confirm.commit!);
         return true;
       } catch {

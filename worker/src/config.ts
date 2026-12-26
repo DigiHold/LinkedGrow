@@ -39,6 +39,8 @@ export interface Config {
      * the person.
      */
     icpKeywords: string[];
+    /** The roles the customer picked, before the lead finder widens the list above. */
+    chosenRoles?: string[];
     /** The markets the customer sells into. Context for scoring, never a filter. */
     industries: string[];
     /**

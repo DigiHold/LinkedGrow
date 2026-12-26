@@ -851,6 +851,21 @@ test("somebody already connected is written to instead of being thrown away", as
   drop();
 });
 
+/** The rebuilt comment thread prints no degree, so a connection can reach the queue unseen. */
+test("an agent told to leave connections alone never writes to one it finds in the queue", async () => {
+  for (const [source, status] of [["comment:snyk", STATUS.skipped], ["own:comment", STATUS.connected]] as const) {
+    const db = await freshDb();
+    await seed(db, STATUS.queued, daysAgo(0), { source });
+    await runSequence(
+      baseCfg({ skipConnected: true }),
+      db,
+      deps(fakeActions({ sendConnect: async () => "cannot-connect" as const, canMessageNow: async () => true }))
+    );
+    assert.equal(await countProspectsByStatus(db, status), 1, source);
+    drop();
+  }
+});
+
 test("a follow-only profile is still let go, because there is no way to reach them", async () => {
   const db = await freshDb();
   await seed(db, STATUS.queued, daysAgo(0));

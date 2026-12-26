@@ -901,33 +901,16 @@ async function extractCommenters(
     const raw = await page.evaluate((sel) => {
       const items = Array.from(document.querySelectorAll(sel));
       const seen = new Set<string>();
-      const rows: Array<{ href: string; name: string; headline: string; body: string; photo: string; first?: boolean }> = [];
+      const rows: Array<{ href: string; name: string; headline: string; body: string; photo: string; first?: boolean; text?: string }> = [];
       for (const item of items) {
         const a = item.querySelector('a[href*="/in/"]') as HTMLAnchorElement | null;
         if (!a) continue;
         const href = (a.href.split("?")[0] ?? a.href) as string;
         if (seen.has(href)) continue;
         seen.add(href);
-        // The rebuilt thread has no named classes. Its text reads: an accessible label, then
-        // "Name  • 3º e +", the headline, the age, "Seguir", and the comment. The name sits before
-        // the bullet, the headline is the next line, and the comment is whatever follows the age.
+        // The rebuilt thread has no named classes, so its text is read by commentLines below.
         if (item.matches("[id^='replaceableComment_urn']")) {
-          const lines = ((item as HTMLElement).innerText ?? "").split("\n").map((l) => l.trim()).filter(Boolean);
-          const at = lines.findIndex((l) => /[•·]\s*\d/.test(l));
-          if (at < 0) continue;
-          const name = (lines[at] ?? "").split(/\s*[•·]/)[0]?.trim() ?? "";
-          const headline = lines[at + 1] ?? "";
-          const isFirst = /[•·]\s*1\s*(º|ª|°|st)/i.test(lines[at] ?? "");
-          const timeAt = lines.findIndex((l, i) => i > at && /^\d+\s*\p{L}+\b/u.test(l) && l.length < 14);
-          const after = lines.slice(timeAt >= 0 ? timeAt + 1 : at + 2).filter((l) => !/^(seguir|follow|conectar|connect)$/i.test(l));
-          rows.push({
-            href,
-            name,
-            first: isFirst,
-            headline,
-            body: after.join(" ").replace(/\s+/g, " ").trim(),
-            photo: "",
-          });
+          rows.push({ href, name: "", headline: "", body: "", photo: "", text: (item as HTMLElement).innerText ?? "" });
           continue;
         }
         const nameEl = item.querySelector(".comments-comment-meta__description-title") as HTMLElement | null;
@@ -981,7 +964,8 @@ async function extractCommenters(
     const meta = await postMeta(button);
     readMeter.names += raw.length;
     for (const r of raw) {
-      const engager = toCommenter(r, `comment:${label}`, !cfg.skipConnected);
+      const written = r.text === undefined ? r : commentLines(r.text);
+      const engager = written && toCommenter({ ...r, ...written }, `comment:${label}`, !cfg.skipConnected);
       if (engager) {
         if (meta.url) engager.signalUrl = meta.url;
         if (meta.topic) engager.signalTopic = meta.topic;
@@ -992,6 +976,38 @@ async function extractCommenters(
     await sleep(actionDelayMs(cfg));
   }
   return engagers;
+}
+
+/**
+ * One comment of the rebuilt thread, out of its visible text.
+ *
+ * Two shapes are live at once. One writes "Name • 3rd", the headline, the age
+ * and the comment. The other, read on 2026-12-26, writes the name, a dot alone,
+ * a Follow control, the age, a dot, the headline and the comment, with no degree
+ * anywhere: 15 comments on 8 posts came back as 0 commenters.
+ */
+export function commentLines(
+  text: string
+): { name: string; headline: string; body: string; first: boolean } | null {
+  const lines = text.split("\n").map((l) => l.trim()).filter(Boolean);
+  const at = lines.findIndex((l) => /[•·]/.test(l));
+  if (at < 0) return null;
+  const line = lines[at] as string;
+  const name = (line.split(/\s*[•·]/)[0] ?? "").trim() || (lines[at - 1] ?? "");
+  if (!name) return null;
+  const first = /[•·]\s*1\s*(º|ª|°|st|er|\.|$)/i.test(line);
+  const age = lines.findIndex((l, i) => i > at && /^\d+\s*\p{L}+\b/u.test(l) && l.length < 14);
+
+  if (age >= 0 && /^[•·]$/.test(lines[age + 1] ?? "")) {
+    return { name, first, headline: lines[age + 2] ?? "", body: lines.slice(age + 3).join(" ").replace(/\s+/g, " ").trim() };
+  }
+  const body = lines
+    .slice(age >= 0 ? age + 1 : at + 2)
+    .filter((l) => !/^(seguir|follow|conectar|connect)$/i.test(l))
+    .join(" ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return { name, first, headline: lines[at + 1] ?? "", body };
 }
 
 /** Builds an Engager from a structured commenter row (name and headline already isolated). */
