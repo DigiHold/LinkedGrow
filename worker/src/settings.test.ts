@@ -104,7 +104,7 @@ const OBEYED: Array<{ setting: string; provenBy: RegExp; where: string }> = [
   },
   {
     setting: "review mode holds a message instead of sending it",
-    provenBy: /if \(db\.reviewMode\)\s*\{[\s\S]{0,200}?holdForApproval/,
+    provenBy: /if \(db\.reviewMode && !held\)\s*\{[\s\S]{0,250}?holdForApproval/,
     where: "sequence.ts parks the draft before sendDm is reached",
   },
   /**

@@ -52,6 +52,12 @@ async function freshDb(): Promise<DB> {
     // agent_meta, which the dashboard never saw.
     `CREATE TABLE linkedin_accounts (
        id TEXT PRIMARY KEY, warmup_started_at INTEGER, updated_at INTEGER)`,
+    `CREATE TABLE agent_queue (
+       id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, agent_id TEXT NOT NULL,
+       lead_id TEXT NOT NULL, action TEXT NOT NULL, scheduled_at INTEGER NOT NULL,
+       message_body TEXT, state TEXT NOT NULL DEFAULT 'pending', approved_at INTEGER,
+       sent_at INTEGER, failure_reason TEXT, created_at INTEGER NOT NULL,
+       updated_at INTEGER NOT NULL)`,
     `CREATE TABLE agent_activity (
        agent_id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, verb TEXT NOT NULL,
        subject_name TEXT, subject_avatar TEXT, subject_url TEXT, detail TEXT,
@@ -963,5 +969,101 @@ test("a message that cannot pass the gate leaves the lead in place for the next 
     args: [id],
   });
   assert.equal(String(rows[0]?.sequence_status), STATUS.connected, "the step is retried, not abandoned");
+  drop();
+});
+
+/** The customer pressing Approve, Skip or Save on the message waiting for them. */
+async function decide(state: "approved" | "skipped", body?: string, approvedDaysAgo = 0): Promise<void> {
+  const at = Math.floor(new Date(daysAgo(approvedDaysAgo)).getTime() / 1000);
+  await sharedDb().execute({
+    sql: `UPDATE agent_queue SET state = ?, approved_at = ?, message_body = COALESCE(?, message_body)
+           WHERE state = 'pending'`,
+    args: [state, state === "approved" ? at : null, body ?? null],
+  });
+}
+
+async function queueStates(): Promise<string[]> {
+  const { rows } = await sharedDb().execute("SELECT state FROM agent_queue ORDER BY rowid");
+  return rows.map((r) => String(r.state));
+}
+
+async function reviewed(status: string, at: string, over: Partial<LinkedInActions> = {}) {
+  const db = { ...(await freshDb()), reviewMode: true } as DB;
+  await seed(db, status, at);
+  const sent: string[] = [];
+  let written = 0;
+  const d = deps(fakeActions({ sendDm: async (_p, body) => { sent.push(body); return true; }, ...over }));
+  const write = d.writeMessage;
+  d.writeMessage = async (p, step, thread) => { written++; return write(p, step, thread); };
+  return { db, sent, run: () => runSequence(baseCfg(), db, d), written: () => written };
+}
+
+// Approving changed a word in the queue and nothing read it back, so an approved message never left.
+test("a held message waits, and the approved text is the one that goes out", async () => {
+  const t = await reviewed(STATUS.connected, daysAgo(3));
+  await t.run();
+  await t.run();
+  assert.deepEqual(t.sent, []);
+  assert.equal(t.written(), 1, "a waiting draft is not written twice");
+  assert.deepEqual(await queueStates(), ["pending"]);
+  assert.equal(await countProspectsByStatus(t.db, STATUS.connected), 1, "nothing was said yet");
+
+  await decide("approved", "Hi Jane, edited by the customer.");
+  await t.run();
+  assert.deepEqual(t.sent, ["Hi Jane, edited by the customer."]);
+  assert.deepEqual(await queueStates(), ["sent"]);
+  assert.equal(await countProspectsByStatus(t.db, STATUS.helloSent), 1);
+  assert.equal(await countActionsSince(t.db, "dm", epochIso()), 1);
+
+  await t.run();
+  assert.equal(t.sent.length, 1, "it goes out once");
+  drop();
+});
+
+test("a skipped message is never sent, and the sequence moves on", async () => {
+  const t = await reviewed(STATUS.connected, daysAgo(3));
+  await t.run();
+  await decide("skipped");
+  await t.run();
+  assert.deepEqual(t.sent, []);
+  assert.equal(await countProspectsByStatus(t.db, STATUS.helloSent), 1);
+  drop();
+});
+
+test("an approval older than a week is written and approved again", async () => {
+  const t = await reviewed(STATUS.connected, daysAgo(20));
+  await t.run();
+  await decide("approved", undefined, 8);
+  await t.run();
+  assert.deepEqual(t.sent, []);
+  assert.deepEqual(await queueStates(), ["skipped", "pending"]);
+  drop();
+});
+
+test("a reply that arrives first takes the held draft back", async () => {
+  let wrote = false;
+  const t = await reviewed(STATUS.helloSent, daysAgo(20), {
+    inboxRepliers: async () => (wrote ? ["Jane Doe"] : []),
+    readThread: async () => [{ from: "them" as const, body: "About 12 licenses a year." }],
+  });
+  await t.run();
+  assert.deepEqual(await queueStates(), ["pending"]);
+  await decide("approved");
+  wrote = true;
+  await t.run();
+  assert.deepEqual(t.sent, [], "the approved text answered a silence that has ended");
+  assert.equal((await queueStates())[0], "skipped");
+  assert.equal(await countProspectsByStatus(t.db, STATUS.helloAnswered), 1);
+  drop();
+});
+
+test("a draft left waiting goes out as written once review is switched off", async () => {
+  const t = await reviewed(STATUS.connected, daysAgo(3));
+  await t.run();
+  t.db.reviewMode = false;
+  await t.run();
+  assert.equal(t.sent.length, 1);
+  assert.equal(t.written(), 1);
+  assert.deepEqual(await queueStates(), ["sent"]);
   drop();
 });

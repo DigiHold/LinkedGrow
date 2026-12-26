@@ -19,6 +19,9 @@ import {
   setProspectReplyIntent,
   revertProspectStatus,
   recordMessage,
+  awaitingApproval,
+  dropHeldDrafts,
+  heldDraft,
   holdForApproval,
   recordInbound,
   getThread,
@@ -39,7 +42,7 @@ import {
 } from "../safety/envelope.ts";
 import { dayAgoIso, weekAgoIso, epochIso } from "../time.ts";
 import { minimumScore } from "./competitor.ts";
-import type { ReplyIntent } from "../db.ts";
+import { markQueue, type ReplyIntent } from "../db.ts";
 
 /**
  * The prospect lifecycle.
@@ -272,6 +275,9 @@ async function detectReplies(db: DB, deps: SequenceDeps, pause: () => Promise<vo
       for (const turn of fresh) {
         await recordInbound(db, p.id, turn.body);
       }
+      if (fresh.length > 0) {
+        await dropHeldDrafts(db, p.id, "They wrote back before this one was sent.");
+      }
       await recordAction(db, p.id, "reply", p.profile_url);
 
       const step = status === STATUS.askSent ? RELATIONSHIP_STEPS.ask : RELATIONSHIP_STEPS.converse;
@@ -428,10 +434,14 @@ async function advanceSequence(cfg: Config, db: DB, deps: SequenceDeps, pause: (
   let replyAllowance =
     REPLIES_PER_DAY_BRAKE - (await countDmSince(db, dayAgoIso(), "replies"));
 
+  // Nobody whose next message waits for the customer is worth a pause between actions.
+  const waiting = db.reviewMode ? await awaitingApproval(db) : new Set<string>();
+
   // 1. Answer the people who wrote back, up to the cap on how many times the
   //    agent will answer before it has to come to the point.
   for (const p of await getProspects(db, STATUS.conversing)) {
     if (replyAllowance <= 0) break;
+    if (waiting.has(`${p.id}:${RELATIONSHIP_STEPS.converse}`)) continue;
 
     const turns = await countOutboundStep(db, p.id, RELATIONSHIP_STEPS.converse);
     if (turns >= PACING.maxConverseTurns) continue; // the ask picks them up below
@@ -472,6 +482,7 @@ async function advanceSequence(cfg: Config, db: DB, deps: SequenceDeps, pause: (
   //    Two lines, no question, nothing asked for.
   for (const p of await getProspects(db, STATUS.connected)) {
     if (budget <= 0) break;
+    if (waiting.has(`${p.id}:${RELATIONSHIP_STEPS.hello}`)) continue;
     if (!isDue(p, PACING.acceptToHelloHours)) continue;
     if (await sendStep(cfg, db, deps, p, RELATIONSHIP_STEPS.hello, STATUS.helloSent)) budget--;
     await pause();
@@ -491,6 +502,7 @@ async function advanceSequence(cfg: Config, db: DB, deps: SequenceDeps, pause: (
   );
   for (const p of [...answered, ...quiet]) {
     if (budget <= 0) break;
+    if (waiting.has(`${p.id}:${RELATIONSHIP_STEPS.intro}`)) continue;
     if (await sendStep(cfg, db, deps, p, RELATIONSHIP_STEPS.intro, STATUS.introSent)) budget--;
     await pause();
   }
@@ -506,6 +518,7 @@ async function advanceSequence(cfg: Config, db: DB, deps: SequenceDeps, pause: (
   );
   for (const p of [...talked, ...silent]) {
     if (budget <= 0) break;
+    if (waiting.has(`${p.id}:${RELATIONSHIP_STEPS.ask}`)) continue;
     if (await sendStep(cfg, db, deps, p, RELATIONSHIP_STEPS.ask, STATUS.askSent)) budget--;
     await pause();
   }
@@ -592,11 +605,28 @@ async function sendStep(
     // the account looking like the person it belongs to.
   }
 
+  /**
+   * The customer's decision on a message this agent already wrote.
+   *
+   * Approving used to change a word in the queue and nothing else: no code read
+   * an approved message back, while the lead had already moved on as if it had
+   * been delivered. The lead now waits at its step until the decision, and an
+   * approved text goes out through the same send as every other message.
+   */
+  const held = await heldDraft(db, p.id, step);
+  if (held?.state === "skipped") {
+    // A skipped answer leaves the thread as it is; any other step moves on.
+    if (step !== RELATIONSHIP_STEPS.converse) await setProspectStatus(db, p.id, nextStatus);
+    log(`${step} to ${label(p)} was skipped by the customer, so it is not sent.`);
+    return false;
+  }
+  if (held?.state === "pending" && db.reviewMode) return false;
+
   const thread = await getThread(db, p.id);
   let message: GeneratedMessage;
-  await announce(db, WRITING[step] ?? "writing to", subjectOf(p));
+  if (!held) await announce(db, WRITING[step] ?? "writing to", subjectOf(p));
   try {
-    message = await deps.writeMessage(p, step, thread);
+    message = held ? { body: held.body, angle: step } : await deps.writeMessage(p, step, thread);
   } catch (err) {
     /**
      * A draft that cannot pass the gate costs THIS pass, never the person.
@@ -622,11 +652,12 @@ async function sendStep(
    * approving is the real text, generated exactly as it would have been, so
    * approving it sends that and nothing is written twice.
    */
-  if (db.reviewMode) {
+  if (db.reviewMode && !held) {
+    // An approval that expired is replaced here, so the queue never shows two.
+    await dropHeldDrafts(db, p.id, "Approved too long ago to send as it was.", step);
     await holdForApproval(db, p, step, message.body);
-    /* Not recorded on the thread: recordMessage drops anything unsent, and a
-       held draft is exactly that. It lives in the queue until somebody says so. */
-    await setProspectStatus(db, p.id, nextStatus, message.angle);
+    /* Not recorded on the thread, and the lead stays at its step: a held draft
+       has not been said to anybody yet. */
     await deps.notify(
       `${label(p)}: a ${step} is written and waiting for you to approve it.`
     );
@@ -664,6 +695,7 @@ async function sendStep(
     }
     return false;
   }
+  if (held) await markQueue(db, held.id, "sent");
   await recordMessage(db, p.id, step, message.body, message.angle, true);
   await recordAction(db, p.id, "dm", step);
   // A converse turn stays in the same state on purpose: the status says where

@@ -210,6 +210,79 @@ export async function holdForApproval(
   });
 }
 
+/** How long an approval stands before the message is too old to send as it is. */
+const APPROVAL_LIFETIME_SECONDS = 7 * 86_400;
+
+export interface HeldDraft {
+  id: string;
+  state: "pending" | "approved" | "skipped";
+  body: string;
+}
+
+/**
+ * The draft already written for this person at this step, if it still stands.
+ *
+ * A draft written before their last message answers something that is no longer
+ * the last word, so it is ignored. The same goes for an approval older than a
+ * week: the text is written again and approved again, never sent stale.
+ */
+export async function heldDraft(
+  ctx: DB,
+  prospectId: number,
+  step: string
+): Promise<HeldDraft | null> {
+  const { rows } = await db().execute({
+    sql: `SELECT id, state, message_body FROM agent_queue
+           WHERE workspace_id = ? AND agent_id = ? AND lead_id = ? AND action = ?
+             AND failure_reason IS NULL
+             AND (state IN ('pending', 'skipped') OR (state = 'approved' AND approved_at >= ?))
+             AND created_at >= COALESCE(
+               (SELECT MAX(sent_at) FROM agent_messages
+                 WHERE workspace_id = ? AND agent_id = ? AND lead_id = ? AND direction = 'in'), 0)
+           ORDER BY created_at DESC LIMIT 1`,
+    args: [
+      ctx.workspaceId, ctx.agentId, uuidFor(prospectId), step,
+      Math.floor(Date.now() / 1000) - APPROVAL_LIFETIME_SECONDS,
+      ctx.workspaceId, ctx.agentId, uuidFor(prospectId),
+    ],
+  });
+  const row = rows[0];
+  if (!row) return null;
+  return {
+    id: String(row.id),
+    state: String(row.state) as HeldDraft["state"],
+    body: String(row.message_body ?? ""),
+  };
+}
+
+/** Every "person:step" whose message is written and waiting for the customer. */
+export async function awaitingApproval(ctx: DB): Promise<Set<string>> {
+  const { rows } = await db().execute({
+    sql: `SELECT DISTINCT lead_id, action FROM agent_queue
+           WHERE workspace_id = ? AND agent_id = ? AND state = 'pending'`,
+    args: [ctx.workspaceId, ctx.agentId],
+  });
+  return new Set(rows.map((r) => `${localId(String(r.lead_id))}:${String(r.action)}`));
+}
+
+/** Takes back the drafts a new message from them made out of date. */
+export async function dropHeldDrafts(
+  ctx: DB,
+  prospectId: number,
+  reason: string,
+  step?: string
+): Promise<void> {
+  await db().execute({
+    sql: `UPDATE agent_queue SET state = 'skipped', failure_reason = ?, updated_at = ?
+           WHERE workspace_id = ? AND agent_id = ? AND lead_id = ?
+             AND state IN ('pending', 'approved')${step ? " AND action = ?" : ""}`,
+    args: [
+      reason, Math.floor(Date.now() / 1000), ctx.workspaceId, ctx.agentId, uuidFor(prospectId),
+      ...(step ? [step] : []),
+    ],
+  });
+}
+
 /**
  * What their reply meant, stored so the learning pass can tell them apart.
  *
