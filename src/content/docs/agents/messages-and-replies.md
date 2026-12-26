@@ -28,7 +28,7 @@ The Replies page shows which threads the agent is still handling and which are w
 
 ## Checking which replies led to business
 
-Mark a conversation **Booked a call**, **Became a client** or **Not a fit** in Replies. Open the agent's **Leads** tab and choose **Export CSV**. The **Step** column can still say `replied` for all 3 people. **Outcome** shows your latest choice as `meeting`, `customer` or `not_a_fit`. **Outcome recorded on** gives the UTC date you marked it. Both columns stay blank until you choose an outcome.
+Mark a conversation **Booked a call**, **Became a client** or **Not a fit** in Replies, or ask an assistant connected through the [MCP server](/docs/integrations/mcp-server) to mark it. Open the agent's **Leads** tab and choose **Export CSV**. The **Step** column can still say `replied` for all 3 people. **Outcome** shows your latest choice as `meeting`, `customer` or `not_a_fit`. **Outcome recorded on** gives the UTC date you marked it. Both columns stay blank until you choose an outcome.
 
 Choose **Export outcome history** for a separate CSV with one row per outcome change, newest first, up to the latest 5,000. A lead marked **Booked a call** and later **Became a client** appears on 2 rows. Picking the outcome a lead already has adds nothing. **Recorded at (UTC)** is when someone marked the outcome, not when the call or the sale took place. **Profile** and **Signal link** show each lead's current values. Leads marked before the history existed start from their latest outcome only, because earlier choices were not kept.
 
