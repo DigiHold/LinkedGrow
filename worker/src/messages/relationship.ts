@@ -357,7 +357,7 @@ async function write(
   const m = await models();
   for (let attempt = 1; attempt <= 4; attempt++) {
     const body = (
-      await generate(ctx, prompt + toneNote(ctx.tone) + failureNote(failures), {
+      await generate(ctx, prompt + goalNote(ctx.goal) + toneNote(ctx.tone) + failureNote(failures), {
         purpose,
         maxTokens: 220,
         model: m.writer,
@@ -377,12 +377,24 @@ async function write(
       ...(prospect.headline ? { headline: prospect.headline } : {}),
       ...(prospect.fullName ? { prospectFullName: prospect.fullName } : {}),
       ...(prospect.signalText ? { contextText: prospect.signalText } : {}),
+      noMeetings: ctx.goal !== "meetings",
       maxWords: 70,
     });
     if (result.ok) return body;
     failures = result.reasons;
   }
   throw new Error("Could not write a message that passes the gate");
+}
+
+/**
+ * What an agent that starts conversations may never write, at any step.
+ *
+ * Only the ask used to say it, so an intro or an answer was free to offer a call on its own. The
+ * gate in validate.ts refuses the same thing, because a prompt is a suggestion.
+ */
+export function goalNote(goal: AgentContext["goal"]): string {
+  if (goal === "meetings") return "";
+  return "\n\nNever propose, hint at or agree to a call, a demo, a meeting, a video chat or a time to talk, whatever they write. The only next step that exists is that they try it themselves.";
 }
 
 /**
@@ -672,7 +684,7 @@ ${wantsMeeting
   ? `- End by proposing a short call, and name two concrete windows rather than asking them to find time. Something like "Thursday afternoon or Friday morning, either works". No calendar link.
 - Say the call is short and say what it is for, in the same breath. Fifteen or twenty minutes, and the reason.
 - Make declining costless and say so plainly. "If the timing is wrong just say so" beats any nudge.`
-  : `- End with a small concrete offer they can accept or ignore in one word. Something you would actually send them in two minutes. Never ask for a meeting, a call, a slot, or fifteen minutes of their time.
+  : `- End with a small concrete offer they can accept or ignore in one word. If what you do above says how somebody can try it, the offer is to send them what they need to try it themselves. Otherwise it is something you would actually send them in two minutes. Never ask for a meeting, a call, a slot, or fifteen minutes of their time.
 - CLOSE FOR THIS ONE: ${rotate(ASK_CLOSINGS, seedFor(prospect), 13)}. Do not reuse a closing you would send to everyone.`}
 - Frame the close so that "no" is the easy answer. Say plainly that a no is fine, and mean it.
 - Make it easy to say no in a word. Someone who feels cornered does not answer at all.
@@ -692,8 +704,7 @@ ${wantsMeeting
  * bot is the one question an agent must never answer itself. Everything else,
  * including every buying signal, is now read by classifyReply.
  */
-export function shouldHandOver(step: RelationshipStep, thread: Turn[]): boolean {
-  if (step === RELATIONSHIP_STEPS.ask) return true;
+export function shouldHandOver(thread: Turn[]): boolean {
   const last = [...thread].reverse().find((t) => t.from === "them");
   if (!last) return false;
   return BOT_QUESTION.test(last.body);

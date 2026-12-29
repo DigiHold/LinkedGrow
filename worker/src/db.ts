@@ -260,7 +260,6 @@ export async function loadRunnableAgents(): Promise<AgentContext[]> {
         ? { connectPerWeekMax: 3, dmPerDayMax: 3, dmPerWeekMax: 3 }
         : { ...DEFAULTS.limits },
       delaysMs: { ...DEFAULTS.delaysMs },
-      sequence: { ...DEFAULTS.sequence },
       skipConnected: Number(r.skip_connected ?? 1) === 1,
       leads: {
         topics: [],

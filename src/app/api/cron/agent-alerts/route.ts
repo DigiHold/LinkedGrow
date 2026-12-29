@@ -250,7 +250,7 @@ async function runAgentAlerts(): Promise<{ sent: number; skipped: number }> {
          * on. On 2026-08-15 Nicolas's inbox said "yours now" about a thread
          * the agent answered 2 hours later.
          */
-        const OVER = ["handed_over", "ask_sent", "stopped"];
+        const OVER = ["handed_over", "stopped"];
         await sendReplyEmail({
           to: event.email,
           name: event.name,

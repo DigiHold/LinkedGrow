@@ -49,8 +49,8 @@ import { markQueue, type ReplyIntent } from "../db.ts";
  * The prospect lifecycle.
  *
  * Forward-only, which is what caps the sequence by construction: exactly one
- * intro, at most PACING.maxConverseTurns answers, exactly one ask, then the
- * agent is done with that person for good.
+ * intro, at most PACING.maxConverseTurns answers, exactly one ask, then one
+ * more answer to whoever writes back without wanting what was offered.
  *
  * Two things here are the product rather than plumbing.
  *
@@ -218,8 +218,8 @@ export async function runSequence(cfg: Config, db: DB, deps: SequenceDeps): Prom
  * A reply used to end the sequence. It no longer does, because the whole point
  * of the product is that the agent keeps talking like a person and only asks
  * later. Two things still end it immediately: a reply that needs a human, which
- * covers buying signals and refusals alike, and a reply that arrives after the
- * ask, because the ask is the last thing the agent ever sends.
+ * covers buying signals and refusals alike, and interest in the ask, because
+ * the offer is then the customer's to follow up.
  *
  * The inbox scan names the repliers in one page load. Only those threads are
  * opened, so the cost stays proportional to the number of people who wrote.
@@ -291,7 +291,10 @@ async function detectReplies(db: DB, deps: SequenceDeps, pause: () => Promise<vo
       }
       await recordAction(db, p.id, "reply", p.profile_url);
 
-      const step = status === STATUS.askSent ? RELATIONSHIP_STEPS.ask : RELATIONSHIP_STEPS.converse;
+      // Off the thread as well as the status: a polite answer to the ask moves them back to
+      // conversing, and the yes can come after it.
+      const afterAsk =
+        status === STATUS.askSent || (await countOutboundStep(db, p.id, RELATIONSHIP_STEPS.ask)) > 0;
 
       /**
        * The words first, then the reading.
@@ -299,7 +302,7 @@ async function detectReplies(db: DB, deps: SequenceDeps, pause: () => Promise<vo
        * A hard no ends the thread on the spot, and it ends QUIETLY: it used to
        * hand over instead, which put "Not interested, thanks" in the
        * customer's Yours-now list next to the real conversations. A bot
-       * question or a reply to the ask still hands over. Everything else is
+       * question still hands over. Everything else is
        * read: most replies are a thank-you or a question the agent can
        * answer, and handing those over is how a warm thread goes cold in
        * somebody's inbox.
@@ -312,26 +315,26 @@ async function detectReplies(db: DB, deps: SequenceDeps, pause: () => Promise<vo
         continue;
       }
 
-      let handOver = shouldHandOver(step, thread);
-      let why =
-        step === RELATIONSHIP_STEPS.ask
-          ? "they answered the ask"
-          : handOver
-            ? "they asked whether this is automated"
-            : "";
+      let handOver = shouldHandOver(thread);
+      let why = handOver ? "they asked whether this is automated" : "";
       /**
        * What the reply was worth, asked even when the handover is already
-       * settled by the step, because the learning pass feeds on the intent
-       * and a reply to the ask is exactly where interest shows up.
+       * settled by the words, because the learning pass feeds on the intent.
+       *
+       * After the ask, interest alone is enough to hand over: the offer is made
+       * and only the customer can follow it up. A polite nothing stays with the
+       * agent, so the customer is called for a lead and never for a thank-you.
        */
       let intent: ReplyIntent = "neutral";
+      let read = false;
       if (deps.readReply) {
         try {
-          const read = await deps.readReply(thread);
-          intent = read.intent;
+          const reading = await deps.readReply(thread);
+          read = true;
+          intent = reading.intent;
           if (!handOver) {
-            handOver = read.handOver;
-            why = read.why;
+            handOver = reading.handOver || (afterAsk && intent === "interested");
+            why = reading.why;
           }
         } catch (error) {
           // Keep talking. An extra friendly message costs nothing; a thread
@@ -339,6 +342,11 @@ async function detectReplies(db: DB, deps: SequenceDeps, pause: () => Promise<vo
           // relationship.
           logError("could not read the reply, the agent carries on", error, { prospect: label(p) });
         }
+      }
+      // An answer to the ask that nobody could read may be the yes, so it is not left to the agent.
+      if (afterAsk && !read && !handOver) {
+        handOver = true;
+        why = "they answered the ask";
       }
       // Recorded whatever happens next, because this is the ground truth the
       // source ranking and the memory both feed on.
@@ -455,8 +463,10 @@ async function advanceSequence(cfg: Config, db: DB, deps: SequenceDeps, pause: (
     if (replyAllowance <= 0) break;
     if (waiting.has(`${p.id}:${RELATIONSHIP_STEPS.converse}`)) continue;
 
+    // Whoever writes back after the ask gets one more answer than the cap, so nobody is left on read.
     const turns = await countOutboundStep(db, p.id, RELATIONSHIP_STEPS.converse);
-    if (turns >= PACING.maxConverseTurns) continue; // the ask picks them up below
+    const asked = await countOutboundStep(db, p.id, RELATIONSHIP_STEPS.ask);
+    if (turns >= PACING.maxConverseTurns + asked) continue; // the ask picks them up below
 
     /**
      * A converse answers something. When the last word in the thread is ours,
@@ -522,6 +532,8 @@ async function advanceSequence(cfg: Config, db: DB, deps: SequenceDeps, pause: (
   // 4. The one ask. It goes to two groups: people who talked, and people who
   //    never answered the intro. The second group is the one every other tool
   //    gives up on, and a silent prospect has still had a message land.
+  //    Nobody gets a second one, and nobody is closed for staying silent: a late
+  //    yes is still read, and "needs you" only ever means a person who wrote back.
   const talked = (await getProspects(db, STATUS.conversing)).filter(
     (p) => isDue(p, [PACING.conversationToAskDays[0] * 24, PACING.conversationToAskDays[1] * 24])
   );
@@ -531,14 +543,9 @@ async function advanceSequence(cfg: Config, db: DB, deps: SequenceDeps, pause: (
   for (const p of [...talked, ...silent]) {
     if (budget <= 0) break;
     if (waiting.has(`${p.id}:${RELATIONSHIP_STEPS.ask}`)) continue;
+    if ((await countOutboundStep(db, p.id, RELATIONSHIP_STEPS.ask)) > 0) continue;
     if (await sendStep(cfg, db, deps, p, RELATIONSHIP_STEPS.ask, STATUS.askSent)) budget--;
     await pause();
-  }
-
-  // 5. The ask was the last message. After a reply window the agent is done
-  //    with that person, and nothing re-opens them.
-  for (const p of await getProspects(db, STATUS.askSent, { olderThan: daysAgoIso(cfg.sequence.waitBetweenDmsDays) })) {
-    await setProspectStatus(db, p.id, STATUS.handedOver);
   }
 }
 

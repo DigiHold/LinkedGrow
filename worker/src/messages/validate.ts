@@ -28,6 +28,8 @@ export interface ValidateContext {
   prospectFullName?: string;
   /** What the prospect themselves wrote, used to reject a message that recites it back to them. */
   contextText?: string;
+  /** The agent starts conversations rather than booking calls, so it may not ask for anybody's time. */
+  noMeetings?: boolean;
   minWords?: number;
   maxWords?: number;
 }
@@ -253,6 +255,28 @@ function dumpsHeadline(text: string, headline: string): boolean {
   return false;
 }
 
+/**
+ * Asking for somebody's time, in the wordings a model reaches for.
+ *
+ * Built on the noun with its article or the verb with its object, because the bare words are
+ * ordinary for the people being written to: clients call them, and they run demo sites and event
+ * calendars all day.
+ */
+const ASKS_FOR_TIME = new RegExp(
+  [
+    String.raw`\b(?:a|an|another|quick|short|brief|intro|discovery|video|phone|zoom|live|minute|min) (?:call|chat|demo|meeting|zoom|walkthrough)\b(?! (?:site|sites|store|shop|content|import|page))`,
+    String.raw`\b(?:hop|hopping|jump|jumping|get|getting) on (?:a|the|zoom|teams|google)\b`,
+    String.raw`\b(?:on|over|via) (?:zoom|google meet|teams|the phone)\b`,
+    String.raw`\b(?:book|schedule|set up|arrange|grab|find|pick) (?:a |some |a quick )?(?:time|slot|call|meeting|demo|chat)\b`,
+    String.raw`\b(?:\d+|ten|fifteen|twenty|thirty|a few|a couple of) ?min(?:ute)?s? (?:of your time|on |to (?:talk|chat|meet)|this|next|tomorrow)`,
+    String.raw`\b(?:free|available|around) (?:to (?:talk|chat|meet)|(?:on |this |next )?(?:monday|tuesday|wednesday|thursday|friday|week)\b)`,
+    String.raw`\b(?:happy|glad) to,? any ?time\b`,
+    String.raw`\b(?:let's|we can|we could|we should|happy to|love to|glad to) (?:talk|chat|speak|meet)\b`,
+    String.raw`\b(?:walk you through|show you around|calendly|(?:my|your) calendar)\b`,
+  ].join("|"),
+  "i"
+);
+
 export function validateMessage(text: string, ctx: ValidateContext): ValidationResult {
   const reasons: string[] = [];
   // A hello is deliberately short. Anything longer than three sentences after
@@ -292,6 +316,8 @@ export function validateMessage(text: string, ctx: ValidateContext): ValidationR
   for (const o of BANNED_OPENERS) {
     if (head.startsWith(o)) reasons.push(`generic opener: ${o}`);
   }
+  const time = ctx.noMeetings ? text.match(ASKS_FOR_TIME) : null;
+  if (time) reasons.push(`asks for their time with "${time[0].trim()}", offer to let them try it instead or offer nothing`);
   const vague = text.match(VAGUE_REFERENT);
   if (vague) reasons.push(`vague noun standing in for the thing: "${vague[0]}"`);
   // Narration: the machine describing the thread instead of speaking in it.

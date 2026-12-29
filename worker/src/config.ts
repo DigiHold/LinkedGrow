@@ -23,7 +23,6 @@ export interface Config {
   warmup: { startPerDay: number; incrementPerWeek: number; weeks: number };
   limits: { connectPerWeekMax: number; dmPerDayMax: number; dmPerWeekMax: number };
   delaysMs: { minAction: number; maxAction: number };
-  sequence: { waitBetweenDmsDays: number };
   /** False lets the agent prospect people the account is already connected to. */
   skipConnected: boolean;
   leads: {
@@ -230,5 +229,4 @@ export const DEFAULTS = {
    */
   limits: { connectPerWeekMax: 100, dmPerDayMax: 20, dmPerWeekMax: 100 },
   delaysMs: { minAction: 40_000, maxAction: 120_000 },
-  sequence: { waitBetweenDmsDays: 3 },
 } as const;

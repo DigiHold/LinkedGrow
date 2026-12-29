@@ -93,11 +93,11 @@ type Reply = {
  *
  * Everything else means it is still working the conversation. A reply to the
  * hello does not stop it: answering and keeping the thread alive is the point,
- * and it only hands over at the ask or on a refusal. Kept identical to the list
+ * and it only hands over somebody who is interested. Kept identical to the list
  * the reply email uses, because the two saying different things about the same
  * person is worse than either of them being wrong alone.
  */
-const AGENT_IS_DONE = ["handed_over", "ask_sent", "stopped", "skipped"];
+const AGENT_IS_DONE = ["handed_over", "stopped"];
 
 /** What is true about this batch of replies, in the customer's terms. */
 function replyState(replies: Reply[]): string {
@@ -580,7 +580,7 @@ export function AgentDetailContent({ agentId }: { agentId: string }) {
                 /* This said "stopped messaging them for good" about everybody,
                    including people the agent was about to write to again. A
                    reply does not stop the sequence: answering is the point, and
-                   it hands over at the ask or on a refusal. */
+                   it hands over whoever is interested. */
                 why={replyState(replies)}
                 cta="Read them"
                 /* Replies live on their own page, where they can be answered

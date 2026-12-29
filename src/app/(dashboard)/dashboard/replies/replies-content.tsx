@@ -73,7 +73,7 @@ function memberLabel(member: Member | undefined): string {
  * Read off sequence_status rather than off "they replied". A reply is not a
  * hand-over: most first answers are "nice connecting" and the whole point of
  * the sequence is that it keeps talking through those. It stops for good only
- * once the ask has gone out, or when somebody says something a person has to
+ * when somebody wants what was offered or says something a person has to
  * answer, and saying otherwise on this page told the customer to take over a
  * conversation the agent was still running.
  */
@@ -113,8 +113,8 @@ function whatHappensNext(status: string | null): { done: boolean; closed?: boole
       };
     case "ask_sent":
       return {
-        done: true,
-        line: "The ask has gone out, which was the last message. Over to you.",
+        done: false,
+        line: "The offer has gone out. If they come back interested, the agent hands them to you.",
       };
     case "conversing":
       return { done: false, line: "The agent answers this on its next pass." };

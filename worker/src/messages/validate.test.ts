@@ -164,3 +164,46 @@ test("a prospect called Will does not collide with the verb will", () => {
   const r = validateMessage(msg, { ...ctx, prospectFullName: "Will Turner" });
   assert.equal(r.ok, true, r.reasons.join("; "));
 });
+
+/**
+ * An agent set to start conversations never asks for somebody's time. The prompt says so, and a
+ * prompt is a suggestion, so the draft is refused before it can be sent.
+ */
+const asksForTime = [
+  "Hey Will, I build plugins for people who look after client sites. Would you be up for a quick call this week to talk about it?",
+  "Hey Will, I build plugins for people who look after client sites. Happy to hop on Zoom and walk you through how it works.",
+  "Hey Will, I build plugins for people who look after client sites. I can give you a demo if that is useful to you.",
+  "Hey Will, I build plugins for people who look after client sites. Do you have 15 minutes on Thursday to talk about yours?",
+  "Hey Will, I build plugins for people who look after client sites. Want to book a time and see if it fits your work?",
+  "Hey Will, I build plugins for people who look after client sites. Let me know when you are free to chat about your setup.",
+  "Hey Will, I build plugins for people who look after client sites. We could set up a meeting and go over your list together.",
+  // Written by the real model on 2026-12-29, answering "We should talk about it sometime!".
+  "Happy to, anytime. 10 a year adds up fast, especially once a couple of them are premium. What's costing you the most out of those ten?",
+  "Hey Will, 10 a year adds up fast once a couple of them are premium. Let's talk about it whenever it suits you.",
+];
+
+test("a draft asking for a call, a demo or a meeting is refused when the agent may not ask", () => {
+  for (const msg of asksForTime) {
+    const r = validateMessage(msg, { ...ctx, prospectFullName: "Will Turner", noMeetings: true });
+    assert.ok(r.reasons.some((x) => x.includes("asks for their time")), `should have been refused: ${msg}`);
+  }
+});
+
+test("the same draft passes that check when the agent books calls", () => {
+  for (const msg of asksForTime) {
+    const r = validateMessage(msg, { ...ctx, prospectFullName: "Will Turner" });
+    assert.ok(!r.reasons.some((x) => x.includes("asks for their time")), msg);
+  }
+});
+
+test("ordinary words about work and an offer to try the product are not mistaken for a call", () => {
+  for (const msg of [
+    "Hey Will, clients call me when a renewal breaks their shop, and it is never at a good time. How many plugins do you renew each year?",
+    "Hey Will, I build plugins for people who look after client sites. Every one has a free version, so you can try it on a demo site first.",
+    "Hey Will, I build an events calendar and forms for client sites. Would it help if I sent you the free version to try?",
+    "Hey Will, what do you call the monthly plan you sell to clients for updates? I never found a good name for mine.",
+  ]) {
+    const r = validateMessage(msg, { ...ctx, prospectFullName: "Will Turner", noMeetings: true });
+    assert.ok(!r.reasons.some((x) => x.includes("asks for their time")), `should have passed: ${msg}`);
+  }
+});

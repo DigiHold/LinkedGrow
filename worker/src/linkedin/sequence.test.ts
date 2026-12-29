@@ -121,7 +121,6 @@ function baseCfg(over: Partial<Config> = {}): Config {
     limits: { connectPerWeekMax: 100, dmPerDayMax: 40 },
     warmup: { startPerDay: 8, incrementPerWeek: 6, weeks: 4 },
     businessHours: { startHour: 9, endHour: 18, days: [1, 2, 3, 4, 5] },
-    sequence: { waitBetweenDmsDays: 3 },
     delaysMs: { minAction: 0, maxAction: 0 },
     ...over,
   } as unknown as Config;
@@ -424,21 +423,131 @@ test("a model that fails leaves the conversation with the agent", async () => {
   drop();
 });
 
-test("once the ask has gone out the agent hands over whatever comes back", async () => {
+/** Runs one pass over somebody who got the ask and wrote back, with a fixed reading of the reply. */
+async function replyAfterAsk(
+  body: string,
+  readReply?: SequenceDeps["readReply"]
+): Promise<{ db: DB; alerts: string[] }> {
   const db = await freshDb();
+  const alerts: string[] = [];
   await seed(db, STATUS.askSent, daysAgo(1));
   const actions = fakeActions({
     inboxRepliers: async () => ["Jane Doe"],
-    readThread: async () => [{ from: "them", body: "Sure, sounds good." }],
+    readThread: async () => [{ from: "them", body }],
   });
-  // Even a model saying "keep talking" cannot reopen it: the ask is the last
-  // thing the agent ever sends.
+  await runSequence(baseCfg(), db, deps(actions, (m) => alerts.push(m), readReply));
+  return { db, alerts };
+}
+
+test("interest in the ask is handed over, even when the reading leaves the answer to the agent", async () => {
+  const { db, alerts } = await replyAfterAsk("Sure, sounds good.", async () => ({
+    handOver: false,
+    why: "accepts the offer",
+    intent: "interested" as const,
+  }));
+  assert.equal(await countProspectsByStatus(db, STATUS.handedOver), 1);
+  assert.equal(alerts.length, 1);
+  assert.match(alerts[0] ?? "", /accepts the offer/);
+  drop();
+});
+
+test("a lukewarm answer to the ask stays with the agent and alerts nobody", async () => {
+  const { db, alerts } = await replyAfterAsk("Thanks, have a good week.", async () => ({
+    handOver: false,
+    why: "polite thanks",
+    intent: "neutral" as const,
+  }));
+  assert.equal(await countProspectsByStatus(db, STATUS.handedOver), 0);
+  assert.equal(await countProspectsByStatus(db, STATUS.conversing), 1);
+  assert.equal(alerts.length, 0);
+  drop();
+});
+
+test("a reply to the ask nobody could read goes to the customer rather than being lost", async () => {
+  const { db, alerts } = await replyAfterAsk("Sure, sounds good.", async () => {
+    throw new Error("the model is down");
+  });
+  assert.equal(await countProspectsByStatus(db, STATUS.handedOver), 1);
+  assert.equal(alerts.length, 1);
+  drop();
+});
+
+/** One message already sent to somebody, or received from them. */
+async function said(db: DB, leadId: string, direction: "in" | "out", step: string | null, daysBack: number): Promise<void> {
+  const at = Math.floor(Date.now() / 1000) - daysBack * 86400;
+  await sharedDb().execute({
+    sql: `INSERT INTO agent_messages (id, workspace_id, agent_id, lead_id, direction, step, body, sent_at, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, 'a message', ?, ?)`,
+    args: [crypto.randomUUID(), db.workspaceId, db.agentId, leadId, direction, step, at, at],
+  });
+}
+
+test("somebody who already got the ask is answered once more, and never asked twice", async () => {
+  const db = await freshDb();
+  const written: string[] = [];
+  const id = await seed(db, STATUS.conversing, daysAgo(1));
+  for (let i = 0; i < 3; i++) await said(db, id, "out", "converse", 9);
+  await said(db, id, "out", "ask", 5);
+  await said(db, id, "in", null, 1);
+  const base = deps(fakeActions());
+  const spy: SequenceDeps = {
+    ...base,
+    writeMessage: async (p, step, thread) => {
+      written.push(step);
+      return base.writeMessage(p, step, thread);
+    },
+  };
+  await runSequence(baseCfg(), db, spy);
+  assert.deepEqual(written, ["converse"]);
+
+  await sharedDb().execute({
+    sql: "UPDATE agent_leads SET updated_at = ?, step_at = ?",
+    args: [Math.floor(Date.now() / 1000) - 10 * 86400, Math.floor(Date.now() / 1000) - 10 * 86400],
+  });
+  await runSequence(baseCfg(), db, spy);
+  assert.deepEqual(written, ["converse"], "no second ask");
+  drop();
+});
+
+test("a yes that comes after a polite answer to the ask still reaches the customer", async () => {
+  const db = await freshDb();
+  const alerts: string[] = [];
+  const id = await seed(db, STATUS.conversing, daysAgo(1));
+  await said(db, id, "out", "ask", 5);
+  await said(db, id, "in", null, 4);
+  await said(db, id, "out", "converse", 3);
+  const actions = fakeActions({
+    inboxRepliers: async () => ["Jane Doe"],
+    readThread: async () => [{ from: "them", body: "a message" }, { from: "them", body: "Ok, send it over." }],
+  });
   await runSequence(
     baseCfg(),
     db,
-    deps(actions, () => {}, async () => ({ handOver: false, why: "", intent: "neutral" as const }))
+    deps(actions, (m) => alerts.push(m), async () => ({ handOver: false, why: "accepts the offer", intent: "interested" as const }))
   );
   assert.equal(await countProspectsByStatus(db, STATUS.handedOver), 1);
+  assert.equal(alerts.length, 1);
+  drop();
+});
+
+test("a last thank-you nobody answers is read once, not again every few days", async () => {
+  const db = await freshDb();
+  let reads = 0;
+  const id = await seed(db, STATUS.conversing, daysAgo(10));
+  for (let i = 0; i < 4; i++) await said(db, id, "out", "converse", 20);
+  await said(db, id, "out", "ask", 15);
+  await said(db, id, "in", null, 10);
+  const actions = fakeActions({
+    inboxRepliers: async () => ["Jane Doe"],
+    readThread: async () => [{ from: "them", body: "a message" }],
+  });
+  const quiet = deps(actions, () => {}, async () => {
+    reads++;
+    return { handOver: false, why: "", intent: "neutral" as const };
+  });
+  for (let pass = 0; pass < 3; pass++) await runSequence(baseCfg(), db, quiet);
+  assert.equal(reads, 0);
+  assert.equal(await countProspectsByStatus(db, STATUS.handedOver), 0);
   drop();
 });
 
@@ -508,18 +617,19 @@ test("after the maximum number of answers the conversation moves to the ask", as
   drop();
 });
 
-test("the ask is the last message: nothing follows it", async () => {
+test("silence after the ask sends nothing more and calls nobody, however long it lasts", async () => {
   const db = await freshDb();
   let dmCalls = 0;
-  await seed(db, STATUS.askSent, daysAgo(10));
+  await seed(db, STATUS.askSent, daysAgo(60));
   await runSequence(baseCfg(), db, deps(fakeActions({ sendDm: async () => { dmCalls++; return true; } })));
-  assert.equal(await countProspectsByStatus(db, STATUS.handedOver), 1);
+  // Still at the ask, which is what keeps a late yes readable.
+  assert.equal(await countProspectsByStatus(db, STATUS.askSent), 1);
+  assert.equal(await countProspectsByStatus(db, STATUS.handedOver), 0);
   assert.equal(dmCalls, 0);
   drop();
 });
 
-// A reply that lands after the ask goes to the customer, whatever it says. The agent is done.
-test("a reply after the ask is always handed over", async () => {
+test("a reply after the ask is handed over when there is no model to read it", async () => {
   const db = await freshDb();
   const alerts: string[] = [];
   await seed(db, STATUS.askSent, daysAgo(1));

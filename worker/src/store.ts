@@ -132,7 +132,6 @@ export async function getProspects(
   ctx: DB,
   status: string,
   opts: {
-    olderThan?: string;
     limit?: number;
     /** Leads below this are not worth an invitation, so they are left alone. */
     minScore?: number;
@@ -142,10 +141,6 @@ export async function getProspects(
 ): Promise<ProspectRow[]> {
   const clauses = ["workspace_id = ?", "agent_id = ?", "sequence_status = ?"];
   const args: (string | number)[] = [ctx.workspaceId, ctx.agentId, status];
-  if (opts.olderThan) {
-    clauses.push("updated_at <= ?");
-    args.push(Math.floor(new Date(opts.olderThan).getTime() / 1000));
-  }
   if (typeof opts.minScore === "number") {
     clauses.push("(match_score IS NULL OR match_score >= ?)");
     args.push(opts.minScore);

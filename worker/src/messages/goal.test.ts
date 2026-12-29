@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { askPrompt, type Prospect, type Sender } from "./relationship.ts";
+import { askPrompt, goalNote, type Prospect, type Sender } from "./relationship.ts";
 import type { AgentContext } from "../config.ts";
 
 /**
@@ -48,4 +48,15 @@ test("the goal changes the closing bullets and nothing above them", () => {
   // A cold meeting ask does its damage in the opening, so the branch must not reach any of it.
   const above = (s: string) => s.slice(0, s.indexOf("- End"));
   assert.equal(above(prompt("meetings", true)), above(prompt("conversations", true)));
+});
+
+test("starting conversations offers the product to try, never somebody's calendar", () => {
+  assert.match(prompt("conversations", true), /try it themselves/);
+  assert.match(prompt("conversations", false), /try it themselves/);
+  assert.doesNotMatch(prompt("meetings", true), /try it themselves/);
+});
+
+test("every message of an agent that starts conversations is told never to propose a call", () => {
+  assert.match(goalNote("conversations"), /Never propose.*a call, a demo, a meeting/);
+  assert.equal(goalNote("meetings"), "", "an agent that books calls keeps its own rules");
 });

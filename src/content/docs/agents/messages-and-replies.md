@@ -22,9 +22,11 @@ If somebody does not answer, the agent follows up a small number of times over t
 Every reply lands on the **Replies** page. The agent reads it and decides what kind of reply it is before doing anything else.
 
 - **Ordinary replies it answers itself.** A question about what the product does, a "not right now", a polite brush-off. The agent handles these in your voice and keeps the conversation alive.
-- **Replies that matter come to you.** Somebody asking for a demo, a call, pricing, or clearly ready to talk. The agent stops there and hands over, because that conversation is worth a human.
+- **Replies that matter come to you.** Somebody asking for a demo, a call, pricing, saying yes to what the agent offered, or clearly ready to talk. The agent stops there and hands over, because that conversation is worth a human.
 
 The Replies page shows which threads the agent is still handling and which are waiting for you, so nothing sits unanswered by accident.
+
+An agent set to **Start conversations** never proposes a call, a demo or a meeting. The only thing it offers is to try what you sell, or something you can send in 2 minutes. If nobody answers that offer, the agent writes nothing more, and the lead is not marked as waiting for you.
 
 ## Checking which replies led to business
 
