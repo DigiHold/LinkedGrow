@@ -7,7 +7,8 @@ import { withWatchdog } from "../safety/watchdog.ts";
 import { currentRun } from "../safety/run-context.ts";
 import { currentVisit } from "../safety/rhythm.ts";
 import { groupKey, withAddress } from "../safety/ip-lock.ts";
-import { dwell, randInt, sleep } from "../browser/human.ts";
+import { dwell, randInt } from "../browser/human.ts";
+import { idle, shuttingDown } from "../shutdown.ts";
 import { ensureProfileCaptured } from "../linkedin/profile.ts";
 import { db } from "../db.ts";
 import { findPublishedUrl, postFirstComment } from "../linkedin/publish.ts";
@@ -161,6 +162,7 @@ async function runAccount(work: AccountWork, address: Address): Promise<void> {
     const key = groupKey(account.id);
     const serve = work.posts.slice(0, MAX_COMMENTS_PER_SESSION);
     for (let i = 0; i < serve.length; i++) {
+      if (shuttingDown()) break;
       const post = serve[i];
       if (!post) continue;
       // The same address lock the agent and the publisher take, so a comment
@@ -168,7 +170,7 @@ async function runAccount(work: AccountWork, address: Address): Promise<void> {
       await withAddress(key, () => finishOne(session, account, post)).catch((error: unknown) =>
         logError("first comment retry failed", error, { postId: post.id })
       );
-      if (i < serve.length - 1) await sleep(randInt(45_000, 120_000));
+      if (i < serve.length - 1) await idle(randInt(45_000, 120_000));
     }
     await dwell(1500, 3500);
   } finally {

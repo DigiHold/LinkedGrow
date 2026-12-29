@@ -1,5 +1,8 @@
 #!/bin/sh
 set -eu
+# As PID 1 this shell ignores a stop signal it does not handle, and it can sit
+# in the wait for the app below. Node takes over with its own handler at exec.
+trap 'exit 0' TERM INT
 if [ -z "${CHROME_PATH:-}" ] && [ "$(uname -m)" != "x86_64" ]; then
   export CHROME_PATH=/usr/bin/chromium
 fi

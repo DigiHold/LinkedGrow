@@ -45,7 +45,8 @@ import {
 } from "./messages/relationship.ts";
 import { getStyleSamples } from "./linkedin/style.ts";
 import { announce, stopAnnouncing } from "./store.ts";
-import { sleep, randInt } from "./browser/human.ts";
+import { randInt } from "./browser/human.ts";
+import { beginShutdown, idle, shuttingDown } from "./shutdown.ts";
 import { EDITION } from "./edition.ts";
 import { cronLoop } from "./cron/pass.ts";
 
@@ -526,9 +527,10 @@ async function pass(): Promise<void> {
 
       try {
         for (const ctx of group) {
+          if (shuttingDown()) break;
           await safely(ctx);
           // Even between two agents on one address, a pause.
-          if (group.length > 1) await sleep(randInt(20_000, 60_000));
+          if (group.length > 1) await idle(randInt(20_000, 60_000));
           // And between two agents, the same courtesy as before the first: a
           // person waiting on Publish is not made to wait for the next agent.
           if (await publishingIsWaiting(first.linkedinAccountId).catch(() => false)) {
@@ -557,7 +559,7 @@ async function agentLoop(): Promise<void> {
     } catch (error) {
       logError("pass failed", error);
     }
-    await sleep(PASS_INTERVAL_MS);
+    await idle(PASS_INTERVAL_MS);
   }
 }
 
@@ -592,7 +594,7 @@ async function publishLoop(): Promise<void> {
         logError("first comment sweep failed", error);
       }
     }
-    await sleep(PUBLISH_INTERVAL_MS);
+    await idle(PUBLISH_INTERVAL_MS);
   }
 }
 
@@ -620,7 +622,7 @@ async function connectLoop(): Promise<void> {
     } catch (error) {
       logError("sign-in pass failed", error);
     }
-    await sleep(CONNECT_INTERVAL_MS);
+    await idle(CONNECT_INTERVAL_MS);
   }
 }
 
@@ -646,7 +648,7 @@ async function windowLoop(): Promise<void> {
     } catch (error) {
       logError("sign in window pass failed", error);
     }
-    await sleep(WINDOW_INTERVAL_MS);
+    await idle(WINDOW_INTERVAL_MS);
   }
 }
 
@@ -663,7 +665,7 @@ async function commentLoop(): Promise<void> {
     } catch (error) {
       logError("comment pass failed", error);
     }
-    await sleep(COMMENT_INTERVAL_MS);
+    await idle(COMMENT_INTERVAL_MS);
   }
 }
 
@@ -675,44 +677,24 @@ async function insightsLoop(): Promise<void> {
     } catch (error) {
       logError("insights pass failed", error);
     }
-    await sleep(INSIGHTS_INTERVAL_MS);
+    await idle(INSIGHTS_INTERVAL_MS);
   }
-}
-
-/**
- * Set the moment systemd asks the worker to stop.
- *
- * Nothing listened for SIGTERM, so every deploy killed whatever was in the
- * browser at that second. The unit already waits 180 seconds for a clean exit,
- * precisely so Chrome can flush its cookies, but that patience was spent
- * waiting for a process that had no intention of leaving and then SIGKILLed
- * anyway. A sign-in interrupted this way looks exactly like a sign-in that
- * failed, and it spends one of the account's three attempts.
- *
- * Read before each pass rather than mid-pass: the work already running is
- * allowed to finish inside the window it has, and no new browser opens.
- */
-let stopping = false;
-
-/** True when the loops should wind down rather than start anything new. */
-function shuttingDown(): boolean {
-  return stopping;
 }
 
 for (const signal of ["SIGTERM", "SIGINT"] as const) {
   process.on(signal, () => {
-    if (stopping) return;
-    stopping = true;
+    if (shuttingDown()) return;
+    beginShutdown();
     log("shutting down, letting the current pass finish", { signal });
   });
 }
 
 async function main(): Promise<void> {
   log("worker starting", { env: process.env.WORKER_ENV ?? "development" });
-  // No loop ever returns, and none may take the others down: a thrown error
-  // inside one is already handled per pass, and Promise.all here only keeps the
-  // process alive.
-  await Promise.all([agentLoop(), connectLoop(), windowLoop(), publishLoop(), insightsLoop(), commentLoop(), cronLoop(sleep, shuttingDown)]);
+  // No loop returns before a shutdown, and none may take the others down: a
+  // thrown error inside one is already handled per pass, and Promise.all here
+  // only keeps the process alive.
+  await Promise.all([agentLoop(), connectLoop(), windowLoop(), publishLoop(), insightsLoop(), commentLoop(), cronLoop(idle, shuttingDown)]);
 }
 
 if (import.meta.filename === process.argv[1]) {

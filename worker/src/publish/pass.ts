@@ -7,6 +7,7 @@ import { withWatchdog, RunStalled } from "../safety/watchdog.ts";
 import { currentRun } from "../safety/run-context.ts";
 import { withAddress, groupKey } from "../safety/ip-lock.ts";
 import { dwell, randInt, sleep } from "../browser/human.ts";
+import { idle, shuttingDown } from "../shutdown.ts";
 import { ensureProfileCaptured } from "../linkedin/profile.ts";
 import { db, requestReSignIn } from "../db.ts";
 import {
@@ -272,6 +273,14 @@ async function confirmOne(session: Session, account: PublishAccount, post: DuePo
   await afterPublishing(session, post, url);
 }
 
+/** Returns claimed posts to the queue, with nothing held against them. */
+async function handBack(jobs: Job[], message: string | null): Promise<void> {
+  for (const { post } of jobs) {
+    if (post.wasScheduled) await releaseScheduled(post.id, message);
+    else await unclaim(post.id, message);
+  }
+}
+
 /** Everything one account has to do this minute, in one session. */
 async function runAccount(work: AccountWork, address: Address): Promise<void> {
   let { account } = work;
@@ -300,10 +309,7 @@ async function runAccount(work: AccountWork, address: Address): Promise<void> {
       // Not the post's fault, so it costs the post nothing. Counting this would
       // burn all three attempts inside three minutes and mark somebody's post
       // failed while they were still walking to their phone to approve a code.
-      for (const { post } of jobs) {
-        if (post.wasScheduled) await releaseScheduled(post.id, SIGNED_OUT_MESSAGE);
-        else await unclaim(post.id, SIGNED_OUT_MESSAGE);
-      }
+      await handBack(jobs, SIGNED_OUT_MESSAGE);
       // And ask for the session back, which is the half that was missing.
       //
       // Releasing the posts told the customer something was wrong and left the
@@ -336,6 +342,12 @@ async function runAccount(work: AccountWork, address: Address): Promise<void> {
       const job = jobs[i];
       if (!job) continue;
       const { post, action } = job;
+      // A post not started yet goes out after the restart. Started now, it could
+      // be cut in the middle of the composer.
+      if (shuttingDown()) {
+        await handBack(jobs.slice(i), null);
+        break;
+      }
       try {
         // The address lock, the same one the agent actions take, so a post and
         // an invitation never leave this household in the same instant.
@@ -348,7 +360,7 @@ async function runAccount(work: AccountWork, address: Address): Promise<void> {
         await handleJobFailure(post, action, error);
       }
       if (i < jobs.length - 1) {
-        await sleep(randInt(BETWEEN_POSTS_MS.min, BETWEEN_POSTS_MS.max));
+        await idle(randInt(BETWEEN_POSTS_MS.min, BETWEEN_POSTS_MS.max));
       }
     }
     await dwell(1500, 3500);

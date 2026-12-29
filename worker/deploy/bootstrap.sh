@@ -159,6 +159,9 @@ RestartSec=10
 # every context cleanly; a SIGKILL here corrupts profiles and forces a fleet-wide
 # re-login, which is worse than a slow restart by a wide margin.
 KillSignal=SIGTERM
+# The signal goes to node alone. Sent to the whole group, which is the default,
+# it also reaches Chrome and cuts the pass that is still running.
+KillMode=mixed
 TimeoutStopSec=180
 SendSIGKILL=yes
 

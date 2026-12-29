@@ -1,4 +1,5 @@
 import { log } from "../logger.ts";
+import { shuttingDown } from "../shutdown.ts";
 
 /**
  * How many browsers may exist at once on this box, and who holds them.
@@ -74,6 +75,10 @@ export class NoSlotError extends Error {
  * a minute away and for an agent is minutes.
  */
 export function takeSlot(linkedinAccountId: string): SlotLease {
+  if (shuttingDown()) {
+    throw new NoSlotError("The worker is stopping");
+  }
+
   if (held.has(linkedinAccountId)) {
     throw new NoSlotError("This account already has a session open");
   }

@@ -4,6 +4,7 @@ import { decryptSecret } from "../crypto.ts";
 import { openSession, closeSession, isSignedIn } from "../browser/driver.ts";
 import { dwell, scrollHuman, sleep, randInt } from "../browser/human.ts";
 import { takeSlot, NoSlotError } from "../safety/slots.ts";
+import { shuttingDown } from "../shutdown.ts";
 import { currentVisit } from "../safety/rhythm.ts";
 import type { AgentContext } from "../config.ts";
 import { freshPosts } from "./urn.ts";
@@ -215,6 +216,8 @@ async function runOne(agent: Enabled, opts: PassOptions = {}): Promise<void> {
     throw error;
   }
 
+  // A browser that never opened gives its slot back. Kept, it locks the account
+  // out of every loop until the worker restarts.
   const session = await openSession(
     {
       linkedinAccountId: agent.ctx.linkedinAccountId,
@@ -222,7 +225,10 @@ async function runOne(agent: Enabled, opts: PassOptions = {}): Promise<void> {
       timezone: agent.timezone,
     },
     agent.allocation
-  );
+  ).catch((error: unknown) => {
+    lease.release();
+    throw error;
+  });
 
   try {
     if (!(await isSignedIn(session.context))) {
@@ -238,6 +244,8 @@ async function runOne(agent: Enabled, opts: PassOptions = {}): Promise<void> {
      * publishing it would spend the minutes that answer still has.
      */
     for (const draft of approved) {
+      // An approved comment that has not started stays approved for the next run.
+      if (shuttingDown()) break;
       try {
         const result = await engagePost(page, draft.postUrl, draft.comment);
         if (result.commented) {
@@ -278,6 +286,7 @@ async function runOne(agent: Enabled, opts: PassOptions = {}): Promise<void> {
 
     let written = 0;
     for (const candidate of candidates) {
+      if (shuttingDown()) break;
       if (written >= DRAFTS_PER_PASS) break;
 
       await page.goto(candidate.url, { waitUntil: "domcontentloaded" }).catch(() => {});

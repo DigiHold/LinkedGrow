@@ -6,6 +6,7 @@ import { optionalEnv } from "../config.ts";
 import { fingerprintFor, fingerprintInitScript } from "./fingerprint.ts";
 import { usePersona } from "./human.ts";
 import { log } from "../logger.ts";
+import { closeOnShutdown } from "../shutdown.ts";
 
 /**
  * Opens the browser for one LinkedIn account.
@@ -188,37 +189,35 @@ export async function openSession(
     }
     context = await launchChrome(userDataDir, fp, proxy, target.window);
   }
+  closeOnShutdown(context);
 
-
-  await context.addInitScript(fingerprintInitScript(fp));
-
-  const page = context.pages()[0] ?? (await context.newPage());
-  // Patchright defaults to 30 seconds per action. LinkedIn is slower than most sites and every
-  // call here goes through a residential address, so the default produces spurious failures on a
-  // healthy page. Long enough to be patient, short enough that a dead page is noticed.
-  page.setDefaultTimeout(45_000);
-  page.setDefaultNavigationTimeout(60_000);
-
-  // The assertion, before anything else touches the network. Section 8a: if
-  // the observed address is not the one allocated to this account, the session
-  // does not run. Sending from a substitute address is worse than not sending.
-  let observedIp: string;
   try {
-    observedIp = await publicIp(page);
+    await context.addInitScript(fingerprintInitScript(fp));
+
+    const page = context.pages()[0] ?? (await context.newPage());
+    // Patchright defaults to 30 seconds per action. LinkedIn is slower than most sites and every
+    // call here goes through a residential address, so the default produces spurious failures on a
+    // healthy page. Long enough to be patient, short enough that a dead page is noticed.
+    page.setDefaultTimeout(45_000);
+    page.setDefaultNavigationTimeout(60_000);
+
+    // The assertion, before anything else touches the network. Section 8a: if
+    // the observed address is not the one allocated to this account, the session
+    // does not run. Sending from a substitute address is worse than not sending.
+    const observedIp = await publicIp(page);
+    if (proxy && observedIp !== proxy.expectedIp) {
+      throw new ProxyMismatchError(proxy.expectedIp, observedIp);
+    }
+    log(`account ${target.linkedinAccountId}: session up at ${observedIp} (${target.country})`);
+
+    return { context, page, observedIp };
   } catch (error) {
-    // An address that answers neither lookup fails here, before the comparison below, and the
-    // browser it had just launched stayed open: on 2026-10-28 one account's dead address left a
+    // Whatever failed, the browser it had just launched must not stay open: the caller has no
+    // session to close, and gives the slot back. On 2026-10-28 one account's dead address left a
     // Chrome behind on every pass, 27 of them on one profile by 11:00.
     await context.close().catch(() => {});
     throw error;
   }
-  if (proxy && observedIp !== proxy.expectedIp) {
-    await context.close().catch(() => {});
-    throw new ProxyMismatchError(proxy.expectedIp, observedIp);
-  }
-  log(`account ${target.linkedinAccountId}: session up at ${observedIp} (${target.country})`);
-
-  return { context, page, observedIp };
 }
 
 /**
@@ -316,6 +315,11 @@ function launchChrome(
   const chromePath = optionalEnv("CHROME_PATH");
   return chromium.launchPersistentContext(userDataDir, {
     ...(chromePath ? { executablePath: chromePath } : { channel: "chrome" }),
+    // Playwright closes the browser itself on a signal, in the middle of
+    // whatever the pass was doing. Leaving is shutdown.ts's job.
+    handleSIGINT: false,
+    handleSIGTERM: false,
+    handleSIGHUP: false,
     // Headful under a virtual display. Section 8a layer 2.
     headless: false,
     viewport: size.viewport,

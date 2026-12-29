@@ -52,6 +52,9 @@ services:
   worker:
     image: ghcr.io/digihold/linkedgrow-worker:${LINKEDGROW_VERSION:-latest}
     restart: unless-stopped
+    # Docker kills after 10 seconds by default, with Chrome still open. The worker
+    # leaves by itself within 170 (worker/src/shutdown.ts).
+    stop_grace_period: 3m
     env_file:
       - path: .env
         required: false
