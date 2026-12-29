@@ -33,6 +33,7 @@ import {
   accountWarmupStart,
   announce,
   stopAnnouncing,
+  uuidFor,
 } from "../store.ts";
 import {
   warmupWeekIndex,
@@ -113,6 +114,16 @@ const STALE_CONNECT_DAYS = 21;
  */
 const REPLIES_PER_DAY_BRAKE = 40;
 
+/**
+ * What an alert is about. The type picks the email the owner receives, and the
+ * lead puts a name on it: an alert without one reads "Somebody replied".
+ */
+export interface AlertSubject {
+  type: "reply" | "approval";
+  /** The row in agent_leads, not the local number the engine works with. */
+  leadId: string;
+}
+
 export interface SequenceDeps {
   actions: LinkedInActions;
   /** What LinkedIn allows this account per day, so the warm-up ramp can never exceed it. */
@@ -127,8 +138,8 @@ export interface SequenceDeps {
     step: RelationshipStep,
     thread: Turn[]
   ) => Promise<GeneratedMessage>;
-  /** Alerts Nicolas (Telegram in production, a log line until then). */
-  notify: (message: string) => Promise<void> | void;
+  /** Records something the owner has to know about, which the alert cron emails. */
+  notify: (message: string, about: AlertSubject) => Promise<void> | void;
   /**
    * Reads an inbound reply and says whether it needs the customer.
    *
@@ -351,7 +362,8 @@ async function detectReplies(db: DB, deps: SequenceDeps, pause: () => Promise<vo
       if (handOver) {
         await setProspectStatus(db, p.id, STATUS.handedOver);
         await deps.notify(
-          `${label(p)} replied and it needs you${why ? ` (${why})` : ""}. Over to you: ${p.profile_url}`
+          `${label(p)} replied and it needs you${why ? ` (${why})` : ""}. Over to you: ${p.profile_url}`,
+          { type: "reply", leadId: uuidFor(p.id) }
         );
       } else if (status === STATUS.helloSent) {
         // Answering a hello that asked nothing is not a conversation yet. What
@@ -592,7 +604,8 @@ async function sendStep(
     if (answered && p.reply_intent === "interested") {
       await setProspectStatus(db, p.id, STATUS.handedOver);
       await deps.notify(
-        `${label(p)} scores below your match line but wrote back interested. Over to you: ${p.profile_url}`
+        `${label(p)} scores below your match line but wrote back interested. Over to you: ${p.profile_url}`,
+        { type: "reply", leadId: uuidFor(p.id) }
       );
       return false;
     }
@@ -659,7 +672,8 @@ async function sendStep(
     /* Not recorded on the thread, and the lead stays at its step: a held draft
        has not been said to anybody yet. */
     await deps.notify(
-      `${label(p)}: a ${step} is written and waiting for you to approve it.`
+      `${label(p)}: a ${step} is written and waiting for you to approve it.`,
+      { type: "approval", leadId: uuidFor(p.id) }
     );
     log(`${step} to ${label(p)} is held for review rather than sent.`);
     return true;

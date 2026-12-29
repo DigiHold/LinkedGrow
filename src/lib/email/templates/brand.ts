@@ -10,7 +10,7 @@ import { isCloud } from "@/lib/edition";
 
 const ASSETS = "https://pub-86332bae77404495924b3ef7d4cbe7db.r2.dev/email";
 
-function escapeHtml(text: string): string {
+export function escapeHtml(text: string): string {
   return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
 

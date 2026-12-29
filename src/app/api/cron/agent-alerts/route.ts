@@ -2,8 +2,9 @@
  * The agent's own emails, sent from the events it already writes.
  *
  * The worker never sends mail. It records what happened in agent_events, and
- * this pass turns the three kinds worth waking somebody for into an email:
- * an account LinkedIn wants verified, an agent that stopped, and a reply.
+ * this pass turns the four kinds worth waking somebody for into an email: an
+ * account LinkedIn wants verified, an agent that stopped, a reply, and a
+ * message waiting for approval.
  * agent_events.notified_at is the marker, so an event is emailed once even if
  * the pass runs twice or overlaps itself.
  *
@@ -21,19 +22,21 @@ import {
   agentEvents,
   agentLeads,
   agentMessages,
+  agentQueue,
   linkedinAccounts,
   posts,
 } from "@/lib/db/schema";
-import { and, desc, eq, isNull, inArray, gt } from "drizzle-orm";
+import { and, count, desc, eq, isNull, inArray, gt, lte } from "drizzle-orm";
 import {
   sendVerificationNeededEmail,
   sendAgentStoppedEmail,
   sendPostFailedEmail,
   sendReplyEmail,
+  sendApprovalEmail,
 } from "@/lib/email/notify";
 
 /** Types that earn an immediate email. Everything else is dashboard-only. */
-const ALERTING = ["challenged", "error", "paused", "budget", "reply"] as const;
+const ALERTING = ["challenged", "error", "paused", "budget", "reply", "approval"] as const;
 
 const TOO_OLD_MS = 12 * 60 * 60 * 1000;
 
@@ -42,6 +45,8 @@ const TOO_OLD_MS = 12 * 60 * 60 * 1000;
  * telling somebody about. Below this it is almost always back already.
  */
 const STILL_DOWN_MS = 45 * 60 * 1000;
+/** The least time between two approval emails about the same agent. */
+const APPROVAL_EVERY_MS = 4 * 60 * 60 * 1000;
 const MAX_PER_RUN = 50;
 
 /** An agent that stops on its own budget or a pause is not coming back alone. */
@@ -124,6 +129,30 @@ async function runAgentAlerts(): Promise<{ sent: number; skipped: number }> {
       }
     }
 
+    /**
+     * One approval email covers every draft on hold, so the next one waits. An
+     * agent writes a few at a time all day long, and a mail for each says the
+     * same thing about the same queue. The event is left open, so a draft
+     * written in the meantime is announced later rather than lost.
+     */
+    if (event.type === "approval") {
+      const [recent] = await db
+        .select({ id: agentEvents.id })
+        .from(agentEvents)
+        .where(
+          and(
+            eq(agentEvents.agentId, event.agentId),
+            eq(agentEvents.type, "approval"),
+            gt(agentEvents.notifiedAt, new Date(Date.now() - APPROVAL_EVERY_MS))
+          )
+        )
+        .limit(1);
+      if (recent) {
+        skipped += 1;
+        continue;
+      }
+    }
+
     // Mark first. A send that throws after the mail left would otherwise send
     // it again on the next pass, and a duplicate alert is worse than a lost one.
     await db
@@ -136,12 +165,11 @@ async function runAgentAlerts(): Promise<{ sent: number; skipped: number }> {
       continue;
     }
 
-    const isStoppedFamily = event.type !== "challenged" && event.type !== "reply";
+    const isStoppedFamily = !["challenged", "reply", "approval"].includes(event.type);
     if (isStoppedFamily && stoppedEmailed.has(event.agentId)) {
       skipped += 1;
       continue;
     }
-
 
     try {
       if (event.type === "challenged") {
@@ -151,6 +179,39 @@ async function runAgentAlerts(): Promise<{ sent: number; skipped: number }> {
           accountName: event.agentName,
           agentId: event.agentId,
         });
+      } else if (event.type === "approval") {
+        // Counted off the queue rather than off the events, so a draft decided
+        // in the meantime is not asked about again.
+        const [waiting] = await db
+          .select({ total: count() })
+          .from(agentQueue)
+          .where(and(eq(agentQueue.agentId, event.agentId), eq(agentQueue.state, "pending")));
+        const total = waiting?.total ?? 0;
+        if (total > 0) {
+          await sendApprovalEmail({
+            to: event.email,
+            name: event.name,
+            agentName: event.agentName,
+            count: total,
+            agentId: event.agentId,
+          });
+        }
+        // Newest first, so this one stands for every earlier draft of the agent.
+        await db
+          .update(agentEvents)
+          .set({ notifiedAt: new Date() })
+          .where(
+            and(
+              eq(agentEvents.agentId, event.agentId),
+              eq(agentEvents.type, "approval"),
+              isNull(agentEvents.notifiedAt),
+              lte(agentEvents.createdAt, event.createdAt)
+            )
+          );
+        if (total === 0) {
+          skipped += 1;
+          continue;
+        }
       } else if (event.type === "reply") {
         const person = event.leadId
           ? await db

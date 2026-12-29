@@ -26,6 +26,9 @@ import {
   replySubject,
   replyEmailTemplate,
   replyEmailText,
+  approvalSubject,
+  approvalEmailTemplate,
+  approvalEmailText,
   firstDaySubject,
   firstDayEmailTemplate,
   firstDayEmailText,
@@ -131,6 +134,24 @@ export async function sendReplyEmail(params: {
     subject: replySubject(params.from),
     html: replyEmailTemplate({ ...params, firstName, instanceName, app }),
     text: replyEmailText({ ...params, firstName, app }),
+  });
+}
+
+export async function sendApprovalEmail(params: {
+  to: string;
+  name: string | null;
+  agentName: string;
+  count: number;
+  agentId: string;
+}) {
+  const firstName = firstNameOf(params.name);
+  const instanceName = await instanceBrandName();
+  const app = await backgroundAppUrl();
+  return sendEmail({
+    to: params.to,
+    subject: approvalSubject(params.count),
+    html: approvalEmailTemplate({ ...params, firstName, instanceName, app }),
+    text: approvalEmailText({ ...params, firstName, app }),
   });
 }
 

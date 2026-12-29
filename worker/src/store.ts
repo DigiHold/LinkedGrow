@@ -71,7 +71,7 @@ function localId(uuid: string): number {
   return n;
 }
 
-function uuidFor(id: number): string {
+export function uuidFor(id: number): string {
   const uuid = idMap.get(id);
   if (!uuid) throw new Error(`Unknown prospect id ${id}`);
   return uuid;

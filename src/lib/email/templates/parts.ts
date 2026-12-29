@@ -12,6 +12,8 @@
  * headings, #45556C for body text, #EAECED for rules, #0182f2 for the action.
  */
 
+import { escapeHtml } from "./brand";
+
 const FONT = "'Inter', sans-serif";
 const INK = "#45556C";
 const HEADING = "#0F172B";
@@ -74,19 +76,20 @@ export function textLink(href: string, label: string): string {
 }
 
 /** What somebody said, kept visually theirs rather than reflowed into ours. */
+/** Plain text, escaped here: it is a post, a reply or a report, never our markup. */
 export function quote(text: string): string {
   return row(
     `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
         <tr>
             <td style="border-left: 3px solid #0182f2; padding: 2px 0 2px 16px;">
-                <p style="font-family: ${FONT}; color: ${HEADING}; font-size: 16px; line-height: 160%; margin: 0;">${text}</p>
+                <p style="font-family: ${FONT}; color: ${HEADING}; font-size: 16px; line-height: 160%; margin: 0;">${escapeHtml(text)}</p>
             </td>
         </tr>
     </table>`
   );
 }
 
-/** One person: who they are, and why they are worth reading. */
+/** One person: who they are, and why they are worth reading. All of it typed on LinkedIn, so escaped. */
 export function personRow(name: string, title: string, why: string, score: number | null): string {
   return row(
     `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border: 1px solid #EAECED; border-radius: 8px;">
@@ -94,12 +97,12 @@ export function personRow(name: string, title: string, why: string, score: numbe
             <td style="padding: 14px 16px;">
                 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
                     <tr>
-                        <td align="left" style="font-family: ${FONT}; font-size: 15px; font-weight: bold; color: ${HEADING};">${name}</td>
+                        <td align="left" style="font-family: ${FONT}; font-size: 15px; font-weight: bold; color: ${HEADING};">${escapeHtml(name)}</td>
                         ${score === null ? "" : `<td align="right" style="font-family: ${FONT}; font-size: 13px; font-weight: 600; color: #0182f2; white-space: nowrap;">${score}/100 match</td>`}
                     </tr>
                 </table>
-                <p style="font-family: ${FONT}; font-size: 14px; color: #7B8794; margin: 4px 0 0;">${title}</p>
-                <p style="font-family: ${FONT}; font-size: 14px; color: ${INK}; line-height: 155%; margin: 8px 0 0;">${why}</p>
+                <p style="font-family: ${FONT}; font-size: 14px; color: #7B8794; margin: 4px 0 0;">${escapeHtml(title)}</p>
+                <p style="font-family: ${FONT}; font-size: 14px; color: ${INK}; line-height: 155%; margin: 8px 0 0;">${escapeHtml(why)}</p>
             </td>
         </tr>
     </table>`,

@@ -282,8 +282,8 @@ async function runAgent(ctx: AgentContext): Promise<void> {
     await runSequence(ctx.cfg, ctx, {
       actions,
       accountDailyCap: ctx.accountDailyInviteCap,
-      notify: async (message) => {
-        await recordEvent(ctx, "reply", message);
+      notify: async (message, about) => {
+        await recordEvent(ctx, about.type, message, about.leadId);
       },
       // Every action waits out the gap on the SHARED address, not on the agent.
       pauseMs: () => 0,

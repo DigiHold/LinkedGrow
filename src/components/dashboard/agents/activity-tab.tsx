@@ -32,6 +32,7 @@ const HEADLINE: Record<string, string> = {
   sourcing: "Looked for leads",
   lead: "Found new people",
   reply: "Replied to you",
+  approval: "Waiting for your approval",
   accepted: "Invitation accepted",
   invite: "Invitation sent",
   message: "Message sent",

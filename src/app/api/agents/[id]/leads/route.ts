@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { agents, agentLeads, agentQueue, agentSources } from "@/lib/db/schema";
+import { agents, agentLeads, agentSources } from "@/lib/db/schema";
 import {
   and,
   count,
@@ -14,6 +14,7 @@ import {
   type SQL,
 } from "drizzle-orm";
 import { loadSessionUser } from "@/lib/auth-user";
+import { dropQueuedMessages } from "@/lib/agent-queue";
 
 /**
  * The Leads tab.
@@ -292,16 +293,7 @@ export async function PATCH(
 
     // Anything already queued for them stops. Rejecting somebody and then
     // watching the agent message them an hour later is the worst version of it.
-    await db
-      .update(agentQueue)
-      .set({ state: "skipped", updatedAt: now })
-      .where(
-        and(
-          eq(agentQueue.leadId, leadId),
-          eq(agentQueue.workspaceId, workspaceId),
-          inArray(agentQueue.state, ["pending", "approved"])
-        )
-      );
+    await dropQueuedMessages(workspaceId, leadId);
 
     return NextResponse.json({ rejected: true });
   } catch {

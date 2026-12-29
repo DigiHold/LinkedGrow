@@ -4,6 +4,7 @@ import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { agentLeads, agentMessages, agents, linkedinAccounts } from "@/lib/db/schema";
 import { loadSessionUser } from "@/lib/auth-user";
+import { dropQueuedMessages } from "@/lib/agent-queue";
 import { workspaceMembers } from "@/lib/team-utils";
 
 /**
@@ -232,6 +233,7 @@ export async function PATCH(request: NextRequest) {
         .update(agentLeads)
         .set({ sequenceStatus: "handed_over", updatedAt: new Date() })
         .where(and(eq(agentLeads.id, leadId), eq(agentLeads.workspaceId, workspaceId)));
+      await dropQueuedMessages(workspaceId, leadId);
       return NextResponse.json({ ok: true, sequenceStatus: "handed_over" });
     }
 

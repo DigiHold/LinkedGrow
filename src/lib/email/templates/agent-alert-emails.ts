@@ -1,14 +1,16 @@
 import { baseEmailTemplate } from "./base-template";
+import { escapeHtml } from "./brand";
 import { p, lead, small, button, quote, personRow, figures } from "./parts";
 
 /**
  * What the agent tells its owner.
  *
- * Five emails, and the split between them is deliberate. Four are immediate,
+ * Six emails, and the split between them is deliberate. Five are immediate,
  * because their whole value is arriving before the customer would have found
  * out on their own: a verification blocking the account, the agent stopping, a
- * reply waiting, the first day. One is a weekly digest, because a mail per day
- * about leads gets archived by Thursday and the open rate goes with it.
+ * reply waiting, a message to approve, the first day. One is a weekly digest,
+ * because a mail per day about leads gets archived by Thursday and the open
+ * rate goes with it.
  *
  * Subject lines are 18 to 31 characters. Mobile is 68% of opens and cuts at
  * about 50, and urgency wears out: past two urgent subjects a month to the same
@@ -102,7 +104,8 @@ export function verificationEmailTemplate(params: {
   agentId: string | null;
   instanceName?: string;
 }): string {
-  const { firstName, accountName, agentId } = params;
+  const { firstName, agentId } = params;
+  const accountName = escapeHtml(params.accountName);
   const stopped = agentId
     ? `LinkedIn asked ${accountName} to verify itself, so your agent has stopped until that is answered.`
     : `LinkedIn asked ${accountName} to verify itself, so nothing can be published from that profile until it is answered.`;
@@ -179,7 +182,7 @@ ${lead(
     ? `Your post scheduled for ${scheduledFor} did not go out, and it is still sitting in your dashboard waiting for you.`
     : "Your post did not go out, and it is still sitting in your dashboard waiting for you."
 )}
-${p(reason)}
+${p(escapeHtml(reason))}
 ${quote(excerpt)}
 ${p("Nothing was published and nothing was lost. Open it, change whatever the message points at, and press Publish again.")}
 ${button(`${params.app}/dashboard/posts`, "Open my posts")}
@@ -230,7 +233,7 @@ export function agentStoppedEmailTemplate(params: {
     content: `
 ${p(`Hello ${firstName},`)}
 ${lead("Your agent stopped and has not sent anything since.")}
-${p(`What it reported: ${reason}`)}
+${p(`What it reported: ${escapeHtml(reason)}`)}
 ${
   retrying
     ? p("It is already trying to start itself again and usually succeeds within a minute. This email exists so that you know, rather than finding out on Friday.")
@@ -267,7 +270,8 @@ export function replyEmailTemplate(params: {
   agentContinues: boolean;
   instanceName?: string;
 }): string {
-  const { firstName, from, body, agentContinues } = params;
+  const { firstName, body, agentContinues } = params;
+  const from = escapeHtml(params.from);
   return baseEmailTemplate({
     instanceName: params.instanceName,
     preheader: `${from} answered your agent.`,
@@ -293,6 +297,57 @@ ${params.from} answered:
 "${params.body}"
 
 Read the whole thread: ${params.app}/dashboard/replies`;
+
+// --------------------------------------------------------- waiting for approval
+
+export const approvalSubject = (count: number) =>
+  count === 1 ? "1 message needs your approval" : `${count} messages need your approval`;
+
+const approvalLead = (agentName: string, count: number) =>
+  `Your agent ${agentName} has ${count} ${count === 1 ? "message" : "messages"} waiting for your approval.`;
+
+const approvalAsk = (count: number) =>
+  count === 1
+    ? "It is not sent until you approve it. Open Today's queue on your agent to read it, change the text or skip it."
+    : "They are not sent until you approve them. Open Today's queue on your agent to read them, change the text or skip them.";
+
+export function approvalEmailTemplate(params: {
+  /** The instance address, resolved by the sender. */
+  app: string;
+  firstName: string;
+  agentName: string;
+  count: number;
+  agentId: string;
+  instanceName?: string;
+}): string {
+  const { firstName, count, agentId } = params;
+  return baseEmailTemplate({
+    instanceName: params.instanceName,
+    preheader: "Read, edit or skip from Today's queue on your agent.",
+    content: `
+${p(`Hello ${firstName},`)}
+${lead(approvalLead(escapeHtml(params.agentName), count))}
+${p(approvalAsk(count))}
+${button(`${params.app}/dashboard/agents/${agentId}`, "Open my agent")}
+`,
+  });
+}
+
+export const approvalEmailText = (params: {
+  /** The instance address, resolved by the sender. */
+  app: string;
+  firstName: string;
+  agentName: string;
+  count: number;
+  agentId: string;
+}) =>
+  `Hello ${params.firstName},
+
+${approvalLead(params.agentName, params.count)}
+
+${approvalAsk(params.count)}
+
+${params.app}/dashboard/agents/${params.agentId}`;
 
 // -------------------------------------------------------------------- first day
 

@@ -7,7 +7,7 @@ import { countProspectsByStatus, countActionsSince, resetIdMap } from "../store.
 import { setDbForTests, db as sharedDb } from "../db.ts";
 import { epochIso } from "../time.ts";
 import type { LinkedInActions } from "./actions.ts";
-import { runSequence, STATUS, type SequenceDeps } from "./sequence.ts";
+import { runSequence, STATUS, type AlertSubject, type SequenceDeps } from "./sequence.ts";
 
 let counter = 0;
 
@@ -143,7 +143,7 @@ function fakeActions(over: Partial<LinkedInActions> = {}): LinkedInActions {
 
 function deps(
   actions: LinkedInActions,
-  notify: (m: string) => void = () => {},
+  notify: (m: string, about: AlertSubject) => void = () => {},
   /**
    * What the model would have said about the reply.
    *
@@ -330,8 +330,9 @@ test("the same reply is not stored twice across two passes", async () => {
 test("a buying signal is handed over, and the reason travels with it", async () => {
   const db = await freshDb();
   const alerts: string[] = [];
+  const subjects: AlertSubject[] = [];
   let dmCalls = 0;
-  await seed(db, STATUS.introSent, daysAgo(1));
+  const leadId = await seed(db, STATUS.introSent, daysAgo(1));
   const actions = fakeActions({
     inboxRepliers: async () => ["Jane Doe"],
     readThread: async () => [{ from: "them", body: "Interesting, what is your pricing?" }],
@@ -340,13 +341,18 @@ test("a buying signal is handed over, and the reason travels with it", async () 
   await runSequence(
     baseCfg(),
     db,
-    deps(actions, (m) => alerts.push(m), async () => ({ handOver: true, why: "asked what it costs", intent: "interested" as const }))
+    deps(
+      actions,
+      (m, about) => { alerts.push(m); subjects.push(about); },
+      async () => ({ handOver: true, why: "asked what it costs", intent: "interested" as const })
+    )
   );
   assert.equal(await countProspectsByStatus(db, STATUS.handedOver), 1);
   assert.equal(await countProspectsByStatus(db, STATUS.conversing), 0);
   assert.equal(dmCalls, 0);
   assert.equal(alerts.length, 1);
   assert.match(alerts[0] ?? "", /asked what it costs/);
+  assert.deepEqual(subjects, [{ type: "reply", leadId }], "the alert says who wrote back");
   drop();
 });
 
@@ -1032,6 +1038,16 @@ test("a held message waits, and the approved text is the one that goes out", asy
 
   await t.run();
   assert.equal(t.sent.length, 1, "it goes out once");
+  drop();
+});
+
+// 5 drafts held for approval were mailed as "Somebody replied" on 2026-12-28 and 29, with nobody having written.
+test("a draft waiting for approval is never announced as a reply", async () => {
+  const db = { ...(await freshDb()), reviewMode: true } as DB;
+  const leadId = await seed(db, STATUS.connected, daysAgo(3));
+  const subjects: AlertSubject[] = [];
+  await runSequence(baseCfg(), db, deps(fakeActions(), (_m, about) => { subjects.push(about); }));
+  assert.deepEqual(subjects, [{ type: "approval", leadId }]);
   drop();
 });
 
