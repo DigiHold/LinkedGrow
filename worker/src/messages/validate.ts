@@ -30,6 +30,12 @@ export interface ValidateContext {
   contextText?: string;
   /** The agent starts conversations rather than booking calls, so it may not ask for anybody's time. */
   noMeetings?: boolean;
+  /** The product this message has to name, when it answers a tool the prospect uses. */
+  product?: string;
+  /** The price sentence of that product. When there is one, the message has to quote it. */
+  price?: string;
+  /** With a product named, every number in the message has to be written in here. */
+  numbersFrom?: string;
   minWords?: number;
   maxWords?: number;
 }
@@ -277,6 +283,23 @@ const ASKS_FOR_TIME = new RegExp(
   "i"
 );
 
+/** Judging their answer before saying anything, which the voice forbids and a model does anyway. */
+const VERDICT_OPENER = /^\W*(?:(?:that |it )?makes (?:total |perfect )?sense|fair|got it|totally|right|nice|sounds (?:good|like)|good to know|i (?:get|hear) (?:it|that|you)|understood)\b/i;
+
+/** A second sentence hung on a comma, in the shapes the writer falls into when it names a product. */
+const COMMA_SPLICE = /,\s+(?:it|it's|its|ours|mine|same|does|i (?:make|build|built|made)|we (?:make|build|built|made)|the \w+ (?:is|has|costs|comes))\b/i;
+
+/** The same, with the name of a product as the second subject. Case tells a name from a noun. */
+const NAMED_SPLICE = /,\s+[A-Z]\w*(?:\s+[A-Z]\w*)*\s+(?:is|has|keeps|costs|charges|takes|does|comes)\b/;
+
+/** "Unlike X, Y has it" is one correct sentence, so a comma after one of these joins nothing. */
+const LEADS_IN = /^(?:unlike|for|with|without|if|when|where|while|since|because|as|in|on|after|before|instead|compared)\b/i;
+
+/** Every number in a text, without its thousands separators, so "$1,009" and "1009" are the same. */
+function numbersIn(text: string): string[] {
+  return (text.match(/\d[\d,]*(?:\.\d+)?/g) ?? []).map((n) => n.replace(/,/g, ""));
+}
+
 export function validateMessage(text: string, ctx: ValidateContext): ValidationResult {
   const reasons: string[] = [];
   // A hello is deliberately short. Anything longer than three sentences after
@@ -318,6 +341,33 @@ export function validateMessage(text: string, ctx: ValidateContext): ValidationR
   }
   const time = ctx.noMeetings ? text.match(ASKS_FOR_TIME) : null;
   if (time) reasons.push(`asks for their time with "${time[0].trim()}", offer to let them try it instead or offer nothing`);
+  if (ctx.product && !lower.includes(ctx.product.toLowerCase())) {
+    reasons.push(`does not name ${ctx.product}, which is what this message is for`);
+  }
+  if (ctx.product && VERDICT_OPENER.test(text)) {
+    reasons.push("opens by commenting on what they said, start on your product or on the answer to their question");
+  }
+  if (ctx.product) {
+    for (const s of text.split(/(?<=[.!?])\s+/)) {
+      if ((s.match(/,(?!\d)/g) ?? []).length > 1) {
+        reasons.push(`more than one comma in a sentence, name two things at most: "${s.trim()}"`);
+      }
+      if (COMMA_SPLICE.test(s) || (NAMED_SPLICE.test(s) && !LEADS_IN.test(s.trim()))) {
+        reasons.push(`two sentences joined by a comma, split them: "${s.trim()}"`);
+      }
+    }
+  }
+  const prices = numbersIn(ctx.price ?? "");
+  const quoted = numbersIn(text);
+  if (prices.length && !prices.some((n) => quoted.includes(n))) {
+    reasons.push(`leaves out the price and what comes with it: ${ctx.price}`);
+  }
+  if (ctx.numbersFrom !== undefined) {
+    const known = new Set(numbersIn(ctx.numbersFrom));
+    for (const n of quoted) {
+      if (!known.has(n)) reasons.push(`states a number that is not in the facts: ${n}`);
+    }
+  }
   const vague = text.match(VAGUE_REFERENT);
   if (vague) reasons.push(`vague noun standing in for the thing: "${vague[0]}"`);
   // Narration: the machine describing the thread instead of speaking in it.

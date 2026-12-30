@@ -76,6 +76,7 @@ async function freshDb(): Promise<DB> {
     agentsOnAccount: 1,
     warmupStartedAt: null,
     reviewMode: false,
+    replacedTools: [] as AgentContext["replacedTools"],
     sender: { firstName: "Nora", companyInfo: "website security scans", location: "Lisbon" },
     cfg: baseCfg(),
   } as AgentContext;
@@ -470,6 +471,27 @@ test("a reply to the ask nobody could read goes to the customer rather than bein
   assert.equal(await countProspectsByStatus(db, STATUS.handedOver), 1);
   assert.equal(alerts.length, 1);
   drop();
+});
+
+test("a yes to the product we named reaches the customer even when nobody could read it", async () => {
+  const thread = [
+    { from: "them" as const, body: "I use ACF" },
+    { from: "us" as const, body: "I make FieldKit. Want me to send the free version?" },
+    { from: "them" as const, body: "Sure, sounds good." },
+  ];
+  const run = async (replacedTools: DB["replacedTools"]) => {
+    const db = { ...(await freshDb()), replacedTools };
+    await seed(db, STATUS.introSent, daysAgo(1));
+    const actions = fakeActions({ inboxRepliers: async () => ["Jane Doe"], readThread: async () => thread });
+    await runSequence(baseCfg(), db, deps(actions, () => {}, async () => {
+      throw new Error("the model is down");
+    }));
+    const handed = await countProspectsByStatus(db, STATUS.handedOver);
+    drop();
+    return handed;
+  };
+  assert.equal(await run([{ names: ["ACF"], product: "FieldKit", facts: "Free.", price: "" }]), 1);
+  assert.equal(await run([]), 0, "an agent with no list keeps its rules");
 });
 
 /** One message already sent to somebody, or received from them. */

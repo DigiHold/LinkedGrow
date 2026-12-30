@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import type { AgentContext } from "../config.ts";
 import { generate, models } from "../ai.ts";
-import { validateMessage } from "./validate.ts";
+import { validateMessage, type ValidateContext } from "./validate.ts";
+import { alreadyNamed, productOffered, toolsTheyNamed, type ReplacedTool } from "./replaced-tools.ts";
 
 /**
  * The relationship sequence. This is the product's differentiator, so the
@@ -275,6 +276,12 @@ const ASK_CLOSINGS = [
   "ask whether they would rather you send it or leave it, with no follow-up either way",
 ] as const;
 
+/** Where the message about a tool they use starts, rotated for the same reason as the others. */
+const TOOL_OPENINGS = [
+  'open with "I make" or "We make", the product and which tool it does the job of, then the difference',
+  "open with the product's name, say it is the one you make for the job that tool does, then the difference",
+] as const;
+
 /** The account's own weekday, so small talk about the calendar is never invented. */
 function todayLine(ctx: AgentContext): string {
   const day = new Intl.DateTimeFormat("en-US", {
@@ -348,7 +355,8 @@ async function write(
   sender: Sender,
   prospect: Prospect,
   prompt: string,
-  purpose: string
+  purpose: string,
+  claims?: Pick<ValidateContext, "product" | "price" | "numbersFrom" | "minWords">
 ): Promise<string> {
   // The no-slop gate is the reason these do not read as AI, so a draft that
   // fails it is rewritten rather than sent. Bounded, because a pathological
@@ -378,12 +386,13 @@ async function write(
       ...(prospect.fullName ? { prospectFullName: prospect.fullName } : {}),
       ...(prospect.signalText ? { contextText: prospect.signalText } : {}),
       noMeetings: ctx.goal !== "meetings",
+      ...claims,
       maxWords: 70,
     });
     if (result.ok) return body;
     failures = result.reasons;
   }
-  throw new Error("Could not write a message that passes the gate");
+  throw new Error(`Could not write a message that passes the gate: ${failures.join("; ")}`);
 }
 
 /**
@@ -418,6 +427,106 @@ function toneNote(tone: "professional" | "conversational" | "direct"): string {
 function failureNote(failures: string[]): string {
   if (!failures.length) return "";
   return `\n\nYour last attempt was rejected for: ${failures.join("; ")}. Fix those and keep everything else.`;
+}
+
+/**
+ * The answer to somebody who named a tool the customer's product can stand in for.
+ *
+ * It takes the place of whichever step was due. Every other prompt here keeps the product out of
+ * the message, which is right while nobody has raised it and wrong once the prospect did: a person
+ * selling a custom fields plugin, told "I use ACF", says so. It ends on an offer rather than a
+ * link, because accepting the offer is what hands the lead to the customer.
+ */
+export function toolPrompt(
+  sender: Sender,
+  prospect: Prospect,
+  thread: Turn[],
+  [tool, ...others]: [ReplacedTool, ...ReplacedTool[]]
+): string {
+  const transcript = thread
+    .map((t) => `${t.from === "us" ? sender.firstName : prospect.firstName}: ${t.body}`)
+    .join("\n");
+
+  return `You are ${sender.firstName}. You are messaging ${prospect.firstName} on LinkedIn, and they just told you which tools they use. You make ${tool.product}, which does the same job as ${tool.names[0]}.
+
+The conversation so far:
+${transcript}
+
+What you do: ${sender.companyInfo}
+
+The only things you may say about ${tool.product}:
+${tool.facts}
+${others.length ? `\nThey also named tools that these other products of yours do the job of: ${others.slice(0, 3).map((o) => `${o.names[0]} (${o.product})`).join(", ")}. You may name them in a few words, with no claim about them.\n` : ""}
+Write your next message. This is the one message where you name your product.
+
+- STRUCTURE FOR THIS ONE: ${rotate(TOOL_OPENINGS, seedFor(prospect), 5)}.
+- Never comment on what they told you: do not repeat it, explain it, agree with it or guess what it means. If they asked you something, the first sentence answers it.
+- Whole sentences, each with its subject and its verb, and never two of them joined by a comma. "I make X, does the same job as Y" and "I make X, it does the same job as Y" are both broken. "I make X, a plugin that does the same job as Y" is a sentence.
+- ${/\bI\b/.test(sender.companyInfo) ? 'The product is yours alone, so say "I make", never "we make".' : 'A team makes the product, so say "we make" and "our", never "I make" or "my".'}
+- Then the difference with ${tool.names[0]} that counts most for somebody who said what they said, taken from the facts. Name two features at the very most. If they talked about what they pay or charge, pick a difference that is about money.
+${tool.price ? `- Then the price and what comes with it, which is this and nothing more: ${tool.price}\n` : ""}- Say every fact as weakly or as strongly as it is written above, never more.
+- Never say or hint that it replaces another tool they named, unless this prompt lists it. If they named one, leave it out.
+- Never criticise the tool they use, and never call yours better. The difference does that work.
+- Never assume which version of the tool they have, or what they pay for it.
+- End by offering to send them the free version, or whatever the facts say they can try. No link, you send it once they say yes. Saying no has to be easy, in a few words.
+- No question besides that offer.
+- Under 60 words, at most 20 in a sentence and at least 6.`;
+}
+
+/**
+ * The closing message to somebody who was already offered the product.
+ *
+ * The usual ask explains what the sender does and leans on something they said, and here that made
+ * the model invent a claim about their other tools. This one may only repeat the offer.
+ */
+export function lastOfferPrompt(
+  sender: Sender,
+  prospect: Prospect,
+  thread: Turn[],
+  tool: ReplacedTool
+): string {
+  const transcript = thread
+    .map((t) => `${t.from === "us" ? sender.firstName : prospect.firstName}: ${t.body}`)
+    .join("\n");
+
+  return `You are ${sender.firstName}. You are messaging ${prospect.firstName} on LinkedIn. You offered to send them ${tool.product}, and they have not said yes.
+
+The conversation so far:
+${transcript}
+
+Write your last message to them.
+
+- If their last message asked something, answer it first in one sentence, from the conversation above only.
+- Offer to send ${tool.product} one last time, by name, and say you will leave it there otherwise.
+- Say nothing else about ${tool.product}, about the tools they use or about what they pay. No reason, no feature, no price.
+- Whole sentences, each with its subject and its verb, and never two of them joined by a comma.
+- Two or three sentences of at least 7 words each, under 40 words in all.`;
+}
+
+/** The tools they named that we have not answered with a product yet. */
+function toolsToAnswer(ctx: AgentContext, thread: Turn[]): ReplacedTool[] {
+  return toolsTheyNamed(ctx.replacedTools, thread).filter((tool) => !alreadyNamed(tool, thread));
+}
+
+/** Null when nothing they named is on the list, and the step that was due is written as usual. */
+function answerTheirTool(
+  ctx: AgentContext,
+  sender: Sender,
+  prospect: Prospect,
+  thread: Turn[],
+  step: RelationshipStep
+): Promise<string> | null {
+  const [tool, ...others] = toolsToAnswer(ctx, thread);
+  if (!tool) return null;
+  return write(ctx, sender, prospect, toolPrompt(sender, prospect, thread, [tool, ...others]), step, {
+    product: tool.product,
+    price: tool.price,
+    // A name can hold a digit of its own, "Contact Form 7" being the plain case.
+    numbersFrom: [
+      ...[tool, ...others].flatMap((t) => [t.product, ...t.names]),
+      tool.facts, tool.price, sender.companyInfo, ...thread.map((t) => t.body),
+    ].join("\n"),
+  });
 }
 
 /**
@@ -514,6 +623,9 @@ export function introMessage(
    * 2026-08-26, and it read exactly like a bot changing the subject. The
    * thread rides along now, and answering it comes before everything else.
    */
+  const aboutTheirTool = answerTheirTool(ctx, sender, prospect, thread, RELATIONSHIP_STEPS.intro);
+  if (aboutTheirTool) return aboutTheirTool;
+
   const theirs = thread.filter((t) => t.from === "them");
   const transcript =
     theirs.length > 0
@@ -564,6 +676,9 @@ export function converseMessage(
   prospect: Prospect,
   thread: Turn[]
 ): Promise<string> {
+  const aboutTheirTool = answerTheirTool(ctx, sender, prospect, thread, RELATIONSHIP_STEPS.converse);
+  if (aboutTheirTool) return aboutTheirTool;
+
   const transcript = thread
     .map((t) => `${t.from === "us" ? sender.firstName : prospect.firstName}: ${t.body}`)
     .join("\n");
@@ -641,6 +756,17 @@ export function askMessage(
   prospect: Prospect,
   thread: Turn[]
 ): Promise<string> {
+  const aboutTheirTool = answerTheirTool(ctx, sender, prospect, thread, RELATIONSHIP_STEPS.ask);
+  if (aboutTheirTool) return aboutTheirTool;
+
+  const presented = productOffered(ctx.replacedTools, thread);
+  if (presented) {
+    return write(ctx, sender, prospect, lastOfferPrompt(sender, prospect, thread, presented), "ask", {
+      product: presented.product,
+      numbersFrom: [presented.product, ...thread.map((t) => t.body)].join("\n"),
+      minWords: 14,
+    });
+  }
   return write(ctx, sender, prospect, askPrompt(ctx, sender, prospect, thread), "ask");
 }
 

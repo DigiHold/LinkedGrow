@@ -55,6 +55,7 @@ const SETTINGS: Array<{ field: string; usedAs: string }> = [
   // into and then ignored is the same failure as a dead setting, in the one
   // place where the customer would notice it on the first message sent.
   { field: "templates", usedAs: "ctx.templates" },
+  { field: "replacedTools", usedAs: "ctx.replacedTools" },
 ];
 
 test("every setting the worker loads is actually used by it", () => {
@@ -71,7 +72,7 @@ test("the loader selects the columns those settings come from", () => {
   for (const column of [
     "goal", "match_level", "tone", "company_sizes", "skip_connected",
     "smart_lead_finder", "observe_only", "test_recipients", "website",
-    "sequence_templates",
+    "sequence_templates", "replaced_tools",
   ]) {
     assert.ok(db.includes(`AS ${column}`), `the agent query does not select ${column}`);
   }

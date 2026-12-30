@@ -1329,6 +1329,14 @@ export const agents = sqliteTable("agents", {
    * still holds opinions.
    */
   commentFacts: text("comment_facts"),
+  /**
+   * The tools this agent's product can stand in for, as a JSON array of
+   * { names, product, facts, price }.
+   *
+   * When a prospect names one, the agent names the matching product and offers it, using those facts
+   * and nothing else. Empty keeps the agent on its usual sequence.
+   */
+  replacedTools: text("replaced_tools"),
   smartLeadFinder: integer("smart_lead_finder", { mode: "boolean" })
     .notNull()
     .default(true),

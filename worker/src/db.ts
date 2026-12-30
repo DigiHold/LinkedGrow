@@ -4,6 +4,7 @@ import type { AgentContext, Config } from "./config.ts";
 import { DEFAULTS } from "./config.ts";
 import { timezoneForCountry } from "./browser/fingerprint.ts";
 import { firstNameOf } from "./names.ts";
+import { parseReplacedTools } from "./messages/replaced-tools.ts";
 import { minimumScore } from "./linkedin/competitor.ts";
 import { EDITION, type Edition } from "./edition.ts";
 import { WINDOW_SIGNED_OUT_REASON } from "./linkedin/window-host.ts";
@@ -187,6 +188,7 @@ export async function loadRunnableAgents(): Promise<AgentContext[]> {
       a.observe_only      AS observe_only,
       a.test_recipients   AS test_recipients,
       a.sequence          AS sequence_templates,
+      a.replaced_tools    AS replaced_tools,
       a.status            AS status,
       a.last_run_at       AS last_run_at,
       l.full_name         AS account_full_name,
@@ -377,6 +379,7 @@ export async function loadRunnableAgents(): Promise<AgentContext[]> {
           return {};
         }
       })(),
+      replacedTools: parseReplacedTools(r.replaced_tools),
       // The wizard offers two, and until now the worker read neither.
       goal: String(r.goal ?? "conversations") === "meetings" ? "meetings" : "conversations",
       website: String(r.website ?? ""),

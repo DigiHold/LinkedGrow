@@ -44,6 +44,7 @@ import {
 import { dayAgoIso, weekAgoIso, epochIso } from "../time.ts";
 import { minimumScore } from "./competitor.ts";
 import { markQueue, type ReplyIntent } from "../db.ts";
+import { productOffered } from "../messages/replaced-tools.ts";
 
 /**
  * The prospect lifecycle.
@@ -292,9 +293,12 @@ async function detectReplies(db: DB, deps: SequenceDeps, pause: () => Promise<vo
       await recordAction(db, p.id, "reply", p.profile_url);
 
       // Off the thread as well as the status: a polite answer to the ask moves them back to
-      // conversing, and the yes can come after it.
+      // conversing, and the yes can come after it. Naming the product they could switch to is an
+      // offer too, whichever step carried it.
       const afterAsk =
-        status === STATUS.askSent || (await countOutboundStep(db, p.id, RELATIONSHIP_STEPS.ask)) > 0;
+        status === STATUS.askSent ||
+        productOffered(db.replacedTools, thread) !== undefined ||
+        (await countOutboundStep(db, p.id, RELATIONSHIP_STEPS.ask)) > 0;
 
       /**
        * The words first, then the reading.

@@ -1,4 +1,5 @@
 import "dotenv/config";
+import type { ReplacedTool } from "./messages/replaced-tools.ts";
 
 /**
  * One agent's configuration, assembled from the database.
@@ -134,6 +135,8 @@ export interface AgentContext {
    * that one itself, for each person, as it always has.
    */
   templates: Record<string, string>;
+  /** The tools the product can stand in for. Empty for an agent that was given no list. */
+  replacedTools: ReplacedTool[];
   /**
    * When set, the only profiles this agent may like, invite or message.
    *
