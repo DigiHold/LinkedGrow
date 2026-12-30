@@ -130,6 +130,30 @@ const APP_APPROVAL =
   /(linkedin app|appli linkedin|app linkedin|linkedin-app|aplicación de linkedin|app di linkedin|tap yes|touchez oui|toque en sí|tippen sie auf ja|tocca sì|benachrichtigung|notification|notificación|notifica)/i;
 
 /**
+ * The same screen, opened over /login without a change of address.
+ *
+ * Read off two real accounts on 2026-12-30: "Check your LinkedIn app", on
+ * /login/, with neither the form nor a checkpoint address. The sign-in closed
+ * the page seconds after the notification left, three times in a row. Every
+ * page of that design ends on "0 notifications", so the word alone proves
+ * nothing there and only the app itself, or the tap, counts.
+ */
+const TAP_WANTED =
+  /(linkedin[- ]app|app(li|lication|licazione)? (di |de |do )?linkedin|aplicación de linkedin|tap yes|touchez oui|toque en sí|tippen sie auf|tocca sì)/i;
+
+export function isTapDialog(url: string, hasPasswordField: boolean, shown: string): boolean {
+  return /\/login\b/.test(url) && !hasPasswordField && TAP_WANTED.test(shown);
+}
+
+/** "Wrong email or password", which no second try can fix. German read off the page on 2026-12-30. */
+const WRONG_CREDENTIALS =
+  /(wrong (email|password)|(email|password) (is |was )?(wrong|incorrect)|not the right password|falsches passwort|mot de passe (est )?incorrect|contraseña (es )?incorrect|password (non corretta|errata)|senha incorreta|onjuist wachtwoord)/i;
+
+export function saysWrongCredentials(shown: string): boolean {
+  return WRONG_CREDENTIALS.test(shown);
+}
+
+/**
  * The controls that lead to a code, and the one control that must never be pressed.
  *
  * LinkedIn's device check is answered with a tap in the mobile app, and when
@@ -500,7 +524,7 @@ async function waitForApproval(
 
   while (Date.now() < until) {
     await sleep(POLL_MS);
-    if (!CHECKPOINT_URL.test(page.url())) return true;
+    if (!(await atCheckpoint(page))) return true;
     // Some accounts get offered a code after a while instead. Let the caller
     // deal with it rather than waiting out the full window for nothing.
     if (await page.locator(SEL.codeInput).first().isVisible().catch(() => false)) {
@@ -515,6 +539,24 @@ async function waitForApproval(
 
   await capturePage(page, accountId, "nobody could answer the app checkpoint");
   return false;
+}
+
+const bodyText = async (page: Page): Promise<string> =>
+  (await page.locator("body").first().innerText().catch(() => "")) || "";
+
+const asksForPassword = (page: Page): Promise<boolean> =>
+  page.locator(SEL.password).first().isVisible().catch(() => false);
+
+/**
+ * True while LinkedIn still holds the sign-in, on either shape of the screen.
+ *
+ * The dialog over /login keeps its address through the list of methods and
+ * while it closes, so there it lasts until the account is in or the form is back.
+ */
+async function atCheckpoint(page: Page): Promise<boolean> {
+  if (CHECKPOINT_URL.test(page.url())) return true;
+  if (!/\/login\b/.test(page.url())) return false;
+  return !(await asksForPassword(page)) && !(await looksSignedIn(page));
 }
 
 /** Polls for the code the customer typed into the dashboard. */
@@ -760,8 +802,8 @@ export async function signIn(input: SignInInput): Promise<void> {
   // account actually meets and it carries no input at all. Left undetected, the
   // sign-in walks straight past it into "did not reach a signed-in page" while
   // LinkedIn waits for a tap nobody has been told about.
-  if (CHECKPOINT_URL.test(page.url())) {
-    const shown = (await page.locator("body").first().innerText().catch(() => "")) || "";
+  const shown = await bodyText(page);
+  if (CHECKPOINT_URL.test(page.url()) || isTapDialog(page.url(), await asksForPassword(page), shown)) {
     const hasCodeField = await page
       .locator(SEL.codeInput)
       .first()
@@ -856,6 +898,19 @@ export async function signIn(input: SignInInput): Promise<void> {
     // refused password, a "verify it's you" screen and a renamed class all
     // reach this line, and only the capture tells them apart.
     const says = await capturePage(page, accountId, "did not reach a signed-in page");
+    if (saysWrongCredentials(await bodyText(page))) {
+      await db().execute({
+        sql: `UPDATE linkedin_accounts
+                 SET status = 'challenged', challenge_state = 'failed', status_reason = ?, updated_at = ?
+               WHERE id = ?`,
+        args: [
+          "LinkedIn says the email or the password is wrong. Disconnect this account and connect it again with the ones you use on linkedin.com.",
+          Math.floor(Date.now() / 1000),
+          accountId,
+        ],
+      });
+      throw new SignInFailed("LinkedIn refused the email or the password", true);
+    }
     throw new SignInFailed(
       says
         ? `Sign-in did not reach a signed-in page. LinkedIn said: ${says}`

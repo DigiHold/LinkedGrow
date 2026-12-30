@@ -1,6 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { isAnotherWayControl, isProceedControl, loginPageShape } from "./signin.ts";
+import {
+  isAnotherWayControl,
+  isProceedControl,
+  isTapDialog,
+  loginPageShape,
+  saysWrongCredentials,
+} from "./signin.ts";
 
 /**
  * The page shape that stopped every re-sign-in this product ever attempted.
@@ -142,4 +148,24 @@ test("the way out is found even when its label carries the masked address", () =
   // what stops the locator from ever finding it.
   assert.equal(isAnotherWayControl("Send a code to e***@thedigitalangels.com"), true);
   assert.equal(isAnotherWayControl("Verify using SMS ending in 42"), true);
+});
+
+/** Both pages below were read off real sign-ins on 2026-12-30. */
+const TAP_DIALOG =
+  "Check your LinkedIn app\nWe sent a notification to the devices where you’re signed in to LinkedIn. Open the app and tap Yes to confirm your sign-in attempt.\nResend\nCan’t access the app? Confirm another way\n0 notifications";
+const REFUSED =
+  "0 Benachrichtigungen\nEinloggen\nE-Mail-Adresse/Telefon\nPasswort\nFalsche E-Mail-Adresse oder falsches Passwort.\nPasswort vergessen?";
+
+test("the tap in the app is recognised when it opens over the login page", () => {
+  assert.ok(isTapDialog("https://www.linkedin.com/login/", false, TAP_DIALOG));
+  assert.equal(isTapDialog("https://www.linkedin.com/login/", true, REFUSED), false);
+  assert.equal(isTapDialog("https://www.linkedin.com/login/", false, "0 notifications"), false, "a page still loading");
+  assert.equal(isTapDialog("https://www.linkedin.com/feed/", false, TAP_DIALOG), false);
+});
+
+test("a refused password is told apart from everything else", () => {
+  assert.ok(saysWrongCredentials(REFUSED));
+  assert.ok(saysWrongCredentials("Wrong email or password. Try again or create an account."));
+  assert.equal(saysWrongCredentials(TAP_DIALOG), false);
+  assert.equal(saysWrongCredentials("Email or phone\nPassword\nForgot password?\nSign in"), false);
 });
