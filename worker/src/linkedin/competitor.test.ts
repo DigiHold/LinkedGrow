@@ -83,3 +83,22 @@ test("nothing fires when the customer has not said what they sell", () => {
 test("an empty headline decides nothing", () => {
   assert.equal(competesWith("", BOOKING).competes, false);
 });
+
+/**
+ * Headlines of this shape were refused on 2026-12-30 for "without", "custom" and
+ * "security", words of the customer's own sales text that name no product.
+ */
+test("everyday words of the sales text never make a rival", () => {
+  const BUNDLE =
+    "I build WordPress plugins under one license. They cover custom fields, email marketing, SEO, security, backups and cache. Every plugin has a free version that works without a license.";
+  const buyers = ["WordPress developer", "Web designer", "Agency owner"];
+  for (const headline of [
+    "Helping agencies deliver websites without hiring developers | Founder @Acme Delivery",
+    "Co-Founder, Northwind | Full-Service Digital Agency: Web, Mobile & Custom Apps, Branding",
+    "Founder at Lumen | The Design Agency Built for Cybersecurity.",
+    "Owner, Tidy Pages - WordPress Design, Build, Hosting & Security",
+  ]) {
+    assert.equal(competesWith(headline, BUNDLE, buyers).competes, false, headline);
+  }
+  assert.ok(competesWith("Founder of NorthGuard | WordPress plugins for shops", BUNDLE, buyers).competes);
+});

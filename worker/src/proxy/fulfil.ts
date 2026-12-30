@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { db, renewClause } from "../db.ts";
 import { EDITION } from "../edition.ts";
 import { log, logError } from "../logger.ts";
@@ -508,6 +509,86 @@ export async function pendingToFulfil(
   }));
 }
 
+/** How long the dashboard has to ask for the address itself, in seconds. */
+const OWN_REQUEST_S = 600;
+
+/**
+ * Accounts that wait for an address nobody asked for.
+ *
+ * The dashboard creates the account, then asks for its address in a second
+ * request. When that request never arrives, or the address is released later,
+ * the account waited for ever: three of them did, the oldest for ten weeks.
+ *
+ * A workspace that pays gets its address asked for here, by the same rule as
+ * pendingToFulfil, and one credit asks for one address. For any other, the wait
+ * ends with the reason on the account. One account a pass, so the next pass
+ * counts the credits again.
+ */
+export async function settleMissingAddresses(edition = EDITION): Promise<void> {
+  const now = Math.floor(Date.now() / 1000);
+  const { rows } = await db().execute({
+    sql: `SELECT la.id,
+                 CASE WHEN (1 ${renewClause(edition)})
+                        OR COALESCE(u.address_credits, 0) >
+                           (SELECT count(*) FROM proxy_allocations asked
+                             WHERE asked.workspace_id = la.workspace_id AND asked.status = 'ordering'
+                               AND COALESCE(asked.provider_ref, '') = '')
+                      THEN 1 ELSE 0 END AS served
+            FROM linkedin_accounts la
+            LEFT JOIN users u ON u.id = la.workspace_id
+           WHERE la.status = 'pending'
+             AND COALESCE(la.login_method, 'password') = 'password'
+             AND la.created_at < ?
+             AND NOT EXISTS (SELECT 1 FROM proxy_allocations pa WHERE pa.linkedin_account_id = la.id)
+           ORDER BY la.created_at
+           LIMIT 1`,
+    args: [now - OWN_REQUEST_S],
+  });
+  const row = rows[0];
+  if (!row) return;
+  const accountId = String(row.id);
+
+  if (Number(row.served) !== 1) {
+    await db().execute({
+      sql: `UPDATE linkedin_accounts SET status = 'challenged', status_reason = ?, updated_at = ?
+             WHERE id = ? AND status = 'pending'`,
+      args: [
+        "This account has no address to sign in from, because no active plan or address credit pays for one. Add one, then press Try again.",
+        now,
+        accountId,
+      ],
+    });
+    log("nothing pays for this account's address, the wait is over", { accountId });
+    return;
+  }
+
+  // The dashboard may ask in the same second, or the account may be gone by
+  // now. Both are checked by the statement that writes, so nothing is bought twice.
+  const id = randomUUID();
+  await db().batch(
+    [
+      {
+        sql: `INSERT INTO proxy_allocations
+                (id, workspace_id, country, provider, host, port, username_encrypted, password_encrypted,
+                 status, source, linkedin_account_id, auto_renew, created_at, updated_at)
+              SELECT ?, la.workspace_id, UPPER(la.country), 'proxy-seller', '', 0, '', '',
+                     'ordering', 'managed', la.id, 1, ?, ?
+                FROM linkedin_accounts la
+               WHERE la.id = ? AND la.status = 'pending'
+                 AND NOT EXISTS (SELECT 1 FROM proxy_allocations pa WHERE pa.linkedin_account_id = la.id)`,
+        args: [id, now, now, accountId],
+      },
+      {
+        sql: `UPDATE linkedin_accounts SET proxy_allocation_id = ?, updated_at = ?
+               WHERE id = ? AND EXISTS (SELECT 1 FROM proxy_allocations WHERE id = ?)`,
+        args: [id, now, accountId, id],
+      },
+    ],
+    "write"
+  );
+  log("asked for the address this account was missing", { accountId });
+}
+
 /** Half an hour at most between two tries of the same row. */
 const MAX_BACKOFF_MS = 30 * 60_000;
 
@@ -533,6 +614,8 @@ const backoff = new Map<string, { failures: number; next: number }>();
  */
 export async function fulfilPendingAllocations(): Promise<void> {
   if (!(await instance()).proxySellerKey) return;
+
+  await settleMissingAddresses();
 
   const now = Date.now();
   const rows = (await pendingToFulfil())

@@ -54,6 +54,12 @@ const GENERIC = new Set([
   "small", "smb", "local", "global", "simple", "easy", "fast", "smart", "modern", "free", "helping",
   "help", "build", "building", "built", "make", "making", "made", "grow", "growing", "run",
   "running", "work", "working", "first", "based", "driven", "powered", "ready", "readiness",
+  // Every description holds these, and none of them names a product: "works
+  // without a license" zeroed agency owners who deliver sites "without hiring".
+  "without", "within", "before", "during", "between", "through", "because", "every", "custom",
+  // A bundle that includes security is no rival of everybody who mentions it. "Security plugin"
+  // still counts as a pair.
+  "security",
 ]);
 
 /** "bookings" and "booking" are the same category. Crude on purpose, and enough. */

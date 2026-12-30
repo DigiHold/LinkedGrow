@@ -132,7 +132,8 @@ async function unreadable(accountId: string): Promise<void> {
   log("account credentials cannot be decrypted, asking for a reconnection", { accountId });
 }
 
-async function loadWaiting(): Promise<Waiting[]> {
+/** The accounts this pass tries, at most three, those whose address is ready first. */
+export async function waitingRows(now: number) {
   // Three conditions beyond "pending", and each one exists because of a way
   // this loop can otherwise run for ever:
   //
@@ -143,7 +144,10 @@ async function loadWaiting(): Promise<Waiting[]> {
   //
   // And never a window account: it has no password to sign in with, its owner
   // signs in through the remote login window (window-pass.ts).
-  const now = Math.floor(Date.now() / 1000);
+  //
+  // An account without an address cannot be tried, and it is never counted as an
+  // attempt either. Ordered by age alone, three of them held the three places
+  // from 2026-12-02 on, and an account whose address was ready never got a turn.
   const { rows } = await db().execute({
     sql: `SELECT id, workspace_id, email, password_encrypted, totp_secret_encrypted,
                  country, sign_in_attempts
@@ -157,10 +161,17 @@ async function loadWaiting(): Promise<Waiting[]> {
                                              WHEN 0 THEN ${BACKOFF_SECONDS[0]}
                                              WHEN 1 THEN ${BACKOFF_SECONDS[1]}
                                              ELSE ${BACKOFF_SECONDS[2]} END))
-           ORDER BY created_at
+           ORDER BY EXISTS (SELECT 1 FROM proxy_allocations pa
+                             WHERE pa.linkedin_account_id = linkedin_accounts.id
+                               AND pa.status = 'active') DESC, created_at
            LIMIT 3`,
     args: [MAX_ATTEMPTS, now],
   });
+  return rows;
+}
+
+async function loadWaiting(): Promise<Waiting[]> {
+  const rows = await waitingRows(Math.floor(Date.now() / 1000));
   const out: Waiting[] = [];
   for (const row of rows) {
     const id = String(row.id);

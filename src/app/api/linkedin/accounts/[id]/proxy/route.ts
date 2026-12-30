@@ -47,6 +47,17 @@ async function resolve(request: NextRequest, id: string) {
   return { workspaceId, account };
 }
 
+async function setStatus(
+  id: string,
+  status: "pending" | "challenged",
+  statusReason: string | null
+) {
+  await db
+    .update(linkedinAccounts)
+    .set({ status, statusReason, updatedAt: new Date() })
+    .where(eq(linkedinAccounts.id, id));
+}
+
 export async function GET(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
@@ -92,6 +103,17 @@ export async function POST(
     };
 
     if (body.custom) {
+      // The worker asks for a managed address when a pending account has none.
+      // This owner chose their own, so the account waits outside "pending"
+      // until that proxy answers.
+      const waiting = account.status === "pending";
+      if (waiting) {
+        await setStatus(
+          id,
+          "challenged",
+          "Your own proxy is not set up yet. Disconnect this account and connect it again with a proxy that answers, or press Try again to sign in from an address of ours."
+        );
+      }
       const host = typeof body.custom.host === "string" ? body.custom.host.trim() : "";
       const port = Number(body.custom.port);
       const username =
@@ -118,6 +140,7 @@ export async function POST(
         username,
         password,
       });
+      if (waiting) await setStatus(id, "pending", null);
       return NextResponse.json({ ok: true, ...result });
     }
 

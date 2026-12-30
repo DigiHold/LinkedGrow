@@ -2,7 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createClient } from "@libsql/client";
 import { db, setDbForTests } from "../db.ts";
-import { claimFromPool, nextAttemptAfter, pendingToFulfil } from "./fulfil.ts";
+import { claimFromPool, nextAttemptAfter, pendingToFulfil, settleMissingAddresses } from "./fulfil.ts";
+import { waitingRows } from "../linkedin/connect-pass.ts";
 
 async function freshDb(): Promise<void> {
   setDbForTests(createClient({ url: ":memory:" }));
@@ -154,4 +155,87 @@ test("an address that has lapsed is never handed out as a spare", async () => {
   assert.equal(await claimFromPool({ id: "order", country: "FR" }), true);
   const { rows } = await db().execute("SELECT proxy_allocation_id FROM linkedin_accounts WHERE id = 'acct-order'");
   assert.equal(rows[0]?.proxy_allocation_id, "good");
+});
+
+/** The whole of both tables that an account without an address goes through. */
+async function accountsDb(): Promise<void> {
+  setDbForTests(createClient({ url: ":memory:" }));
+  await db().batch([
+    `CREATE TABLE users (
+       id TEXT PRIMARY KEY, stripe_subscription_id TEXT, is_admin INTEGER NOT NULL DEFAULT 0,
+       address_credits INTEGER NOT NULL DEFAULT 0)`,
+    `CREATE TABLE linkedin_accounts (
+       id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, email TEXT, password_encrypted TEXT,
+       totp_secret_encrypted TEXT, country TEXT NOT NULL DEFAULT 'DE', login_method TEXT,
+       proxy_allocation_id TEXT, status TEXT NOT NULL DEFAULT 'pending', status_reason TEXT,
+       challenge_state TEXT NOT NULL DEFAULT 'none', sign_in_attempts INTEGER NOT NULL DEFAULT 0,
+       last_check_at INTEGER, created_at INTEGER NOT NULL, updated_at INTEGER)`,
+    `CREATE TABLE proxy_allocations (
+       id TEXT PRIMARY KEY, workspace_id TEXT, country TEXT NOT NULL, provider TEXT NOT NULL,
+       host TEXT NOT NULL, port INTEGER NOT NULL, username_encrypted TEXT NOT NULL,
+       password_encrypted TEXT NOT NULL, provider_ref TEXT, status TEXT NOT NULL, source TEXT NOT NULL,
+       linkedin_account_id TEXT, auto_renew INTEGER, created_at INTEGER NOT NULL, updated_at INTEGER)`,
+    `INSERT INTO users (id, stripe_subscription_id) VALUES ('subscriber', 'sub_1')`,
+    `INSERT INTO users (id, address_credits) VALUES ('credit', 1)`,
+    `INSERT INTO users (id) VALUES ('churned')`,
+  ]);
+}
+
+async function account(id: string, user: string, createdAt: number, method: string | null = "password") {
+  await db().execute({
+    sql: `INSERT INTO linkedin_accounts (id, workspace_id, login_method, created_at) VALUES (?, ?, ?, ?)`,
+    args: [id, user, method, createdAt],
+  });
+}
+
+const state = async (id: string) =>
+  (
+    await db().execute({
+      sql: `SELECT la.status, la.status_reason, pa.status AS address FROM linkedin_accounts la
+              LEFT JOIN proxy_allocations pa ON pa.id = la.proxy_allocation_id WHERE la.id = ?`,
+      args: [id],
+    })
+  ).rows[0];
+
+test("an account whose address nobody asked for gets one, or an end to its wait", async () => {
+  await accountsDb();
+  const now = Math.floor(Date.now() / 1000);
+  await account("paid", "subscriber", 1);
+  await account("credited", "credit", 2);
+  await account("left", "churned", 3);
+  await account("just-made", "subscriber", now);
+  await account("window", "subscriber", 4, "window");
+
+  // One account a pass, and more passes than accounts.
+  for (let pass = 0; pass < 6; pass += 1) await settleMissingAddresses("cloud");
+
+  assert.deepEqual([(await state("paid"))?.status, (await state("paid"))?.address], ["pending", "ordering"]);
+  assert.equal((await state("credited"))?.address, "ordering");
+  assert.equal((await state("left"))?.status, "challenged");
+  assert.match(String((await state("left"))?.status_reason), /no active plan or address credit/);
+  assert.equal((await state("just-made"))?.address, null, "its dashboard is still asking");
+  assert.equal((await state("window"))?.address, null, "the login window asks for its own");
+  const { rows } = await db().execute(`SELECT count(*) AS n FROM proxy_allocations`);
+  assert.equal(Number(rows[0]?.n), 2, "the next passes ask for nothing more");
+});
+
+test("accounts without an address never hold the places of one that is ready", async () => {
+  await accountsDb();
+  for (const [i, id] of ["a", "b", "c"].entries()) await account(id, "churned", i + 1);
+  await account("ready", "credit", 9);
+  await db().execute(
+    `INSERT INTO proxy_allocations (id, country, provider, host, port, username_encrypted, password_encrypted, status, source, linkedin_account_id, created_at)
+     VALUES ('p', 'US', 'proxy-seller', 'h', 1, 'u', 'p', 'active', 'managed', 'ready', 1)`
+  );
+  const rows = await waitingRows(Math.floor(Date.now() / 1000));
+  assert.deepEqual(rows.map((r) => r.id), ["ready", "a", "b"]);
+});
+
+test("one credit asks for one address, and the second account hears why it waits no more", async () => {
+  await accountsDb();
+  await account("first", "credit", 1);
+  await account("second", "credit", 2);
+  for (let pass = 0; pass < 3; pass += 1) await settleMissingAddresses("cloud");
+  assert.equal((await state("first"))?.address, "ordering");
+  assert.deepEqual([(await state("second"))?.status, (await state("second"))?.address], ["challenged", null]);
 });
