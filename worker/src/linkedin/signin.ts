@@ -55,9 +55,15 @@ const SWITCH_EVERY_MS = 45_000;
 const MAX_SWITCH_CLICKS = 3;
 /** How long a code field is waited for after pressing the way out. */
 const CODE_APPEARS_MS = 25_000;
+/** How long LinkedIn may take to answer a code or a tap. */
+const ANSWER_MS = 12_000;
 
 /** A TOTP code lasts 30 seconds, so the poll has to be tight. */
 const POLL_MS = 2_000;
+
+/** The button under the code, by name: on the dialog it is no submit. */
+export const CODE_SUBMIT =
+  /^(submit|verify|confirm|continue|next|done|envoyer|vérifier|confirmer|continuer|suivant|enviar|verificar|confirmar|continuar|siguiente|senden|bestätigen|weiter|verifica|conferma|continua|avanti|seguinte|avançar|verifiëren|bevestigen|doorgaan|volgende|verzenden|verifiera|bekräfta|fortsätt|nästa|skicka|zweryfikuj|potwierdź|kontynuuj|dalej|wyślij|doğrula|onayla|devam et|ileri|gönder|подтвердить|продолжить|далее|отправить|验证|确认|继续|提交|下一步|確認|送信|次へ|続行|확인|계속|제출|다음)$/i;
 
 /**
  * Selectors, ordered from the most specific to the one that still works.
@@ -87,9 +93,11 @@ const SEL = {
     /^(sign in|log in|einloggen|anmelden|se connecter|connexion|iniciar sesión|entrar|accedi|inloggen|logga in|zaloguj|giriş yap|войти|登录|ログイン|로그인)$/i,
   // LinkedIn uses several verification screens and the field is named
   // differently on each, so match the shape rather than one id.
+  // The last three are the dialog over /login, whose fields carry no name.
   codeInput:
-    "input[name='pin'], input#input__phone_verification_pin, input[name='verification-code'], input[autocomplete='one-time-code']",
+    "input[name='pin'], input#input__phone_verification_pin, input[name='verification-code'], input[autocomplete='one-time-code'], dialog input[inputmode='numeric']:visible, dialog input[type='text']:visible, dialog input[type='tel']:visible",
   codeSubmit: "button[type='submit'], #two-step-submit-button",
+  codeSubmitByName: CODE_SUBMIT,
 } as const;
 
 export type ChallengeKind =
@@ -407,6 +415,38 @@ function maskAddresses(names: string[]): string[] {
 }
 
 /**
+ * Says where the code goes, on the page that lists the addresses of the account.
+ *
+ * Read off a real account on 2026-12-30: 4 emails and a phone number, none of
+ * them picked, and a "Send code" that stays grey until one is. The first is the
+ * one LinkedIn puts forward.
+ */
+async function pickAMethod(page: Page): Promise<void> {
+  const first = page.getByRole("radio").first();
+  if (!(await first.count().catch(() => 0))) return;
+  if (await page.locator("input[type='radio']:checked").count().catch(() => 0)) return;
+  await clickHumanLocator(page, first).catch(() => {});
+  if (!(await first.isChecked().catch(() => false))) {
+    await first.check({ force: true }).catch(() => {});
+  }
+  await dwell(500, 1100);
+}
+
+/** Sends the code typed, on the old page and on the dialog, whose button is no submit. */
+async function submitCode(page: Page): Promise<void> {
+  if (await page.locator(SEL.codeSubmit).first().isVisible().catch(() => false)) {
+    await clickHuman(page, SEL.codeSubmit);
+    return;
+  }
+  const named = page.getByRole("button", { name: SEL.codeSubmitByName }).first();
+  if (await named.isVisible().catch(() => false)) {
+    await clickHumanLocator(page, named);
+    return;
+  }
+  await page.locator(SEL.codeInput).first().press("Enter").catch(() => {});
+}
+
+/**
  * Leaves the tap behind and asks LinkedIn for something the customer can type.
  *
  * Pressed only after the grace period, so the accounts where the notification
@@ -433,6 +473,7 @@ async function switchToACode(
   );
   if (!wanted) return false;
   pressed.add(wanted);
+  await pickAMethod(page);
 
   const byButton = page.getByRole("button", { name: wanted, exact: true }).first();
   const byLink = page.getByRole("link", { name: wanted, exact: true }).first();
@@ -557,6 +598,12 @@ async function atCheckpoint(page: Page): Promise<boolean> {
   if (CHECKPOINT_URL.test(page.url())) return true;
   if (!/\/login\b/.test(page.url())) return false;
   return !(await asksForPassword(page)) && !(await looksSignedIn(page));
+}
+
+/** Gives the dialog time to close: it answers in place, without loading a page. */
+async function letItAnswer(page: Page): Promise<void> {
+  const until = Date.now() + ANSWER_MS;
+  while (Date.now() < until && (await atCheckpoint(page))) await sleep(POLL_MS);
 }
 
 /** Polls for the code the customer typed into the dashboard. */
@@ -870,9 +917,11 @@ export async function signIn(input: SignInInput): Promise<void> {
 
     await typeHuman(page, SEL.codeInput, code);
     await dwell(500, 1200);
-    await clickHuman(page, SEL.codeSubmit);
+    await submitCode(page);
     await page.waitForLoadState("domcontentloaded").catch(() => {});
     await dwell(2500, 4500);
+    // Only a field that stays is a refusal.
+    await letItAnswer(page);
 
     if (await page.locator(SEL.codeInput).first().isVisible().catch(() => false)) {
       await db().execute({
@@ -892,6 +941,7 @@ export async function signIn(input: SignInInput): Promise<void> {
     }
   }
 
+  await letItAnswer(page);
   if (!(await looksSignedIn(page))) {
     // The page itself is the diagnosis, and there is no second chance to read
     // it: the next attempt is another login on a real account. A captcha, a

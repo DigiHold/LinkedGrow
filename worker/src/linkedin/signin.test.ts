@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  CODE_SUBMIT,
   isAnotherWayControl,
   isProceedControl,
   isTapDialog,
@@ -168,4 +169,13 @@ test("a refused password is told apart from everything else", () => {
   assert.ok(saysWrongCredentials("Wrong email or password. Try again or create an account."));
   assert.equal(saysWrongCredentials(TAP_DIALOG), false);
   assert.equal(saysWrongCredentials("Email or phone\nPassword\nForgot password?\nSign in"), false);
+});
+
+test("the button under the code is pressed, never the ones beside it", () => {
+  for (const name of ["Submit", "Verify", "Continue", "Envoyer", "Confirmar", "Verifiëren", "確認"]) {
+    assert.ok(CODE_SUBMIT.test(name), name);
+  }
+  for (const name of ["Resend code", "Verify your identity", "Confirm another way", "Cancel"]) {
+    assert.ok(!CODE_SUBMIT.test(name), name);
+  }
 });
