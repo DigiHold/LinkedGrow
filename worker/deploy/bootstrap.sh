@@ -208,19 +208,106 @@ say "Chrome updates, twice a week"
 # Nothing on a bare Debian refreshes the package lists, so Chrome stayed at the
 # version of the install: 151 from July to January, while the current one was
 # 159. An old browser is a security hole and a rare visitor at the same time.
-cat >/etc/systemd/system/chrome-update.service <<'UNIT'
+#
+# A new version is unpacked beside the installed one and has to pass the
+# worker's own check there, so no account ever opens on a Chrome that fails.
+#
+# Root runs this, and the worker's user, whose browser renders hostile pages,
+# can write to the checkout and to worker.env. So the script lives outside the
+# checkout, and both are only ever read by a process that is already that user.
+cat >/usr/local/sbin/chrome-update <<SCRIPT
+#!/usr/bin/env bash
+WORKER_USER=${WORKER_USER}
+WORKER_HOME=${WORKER_HOME}
+SCRIPT
+cat >>/usr/local/sbin/chrome-update <<'SCRIPT'
+set -euo pipefail
+export DEBIAN_FRONTEND=noninteractive DISPLAY=:99 SCREEN_SIZE=2560x1440
+
+# The package of the installed Chrome, kept because Google only serves the last.
+kept=/var/lib/chrome-update
+work=$(mktemp -d)
+step="reading the package list"
+
+as_worker() {
+  (cd "${WORKER_HOME}/cloud/worker" && runuser -u "${WORKER_USER}" -- "$@")
+}
+
+finish() {
+  code=$?
+  set +e
+  # A Chrome that hangs outlives the check that started it.
+  pkill -KILL -f -- "--user-data-dir=${work}/"
+  rm -rf "$work"
+  [ "$code" -eq 0 ] && return
+  echo "stopped while ${step}"
+  as_worker node --env-file="${WORKER_HOME}/worker.env" --experimental-strip-types --input-type=module \
+    -e 'import { notifyOps } from "./src/notify.ts"; await notifyOps(process.argv[1], process.argv.slice(2));' \
+    "The Chrome update failed on the worker server" \
+    "It stopped while ${step}." \
+    "The server now runs $(google-chrome --version 2>/dev/null || echo "no working Chrome")." \
+    "The detail is in: journalctl -u chrome-update"
+}
+trap finish EXIT
+
+# The Chrome to test, or nothing for the installed one.
+check() {
+  as_worker env HOME="$work/check" PROFILE_ROOT="$work/check/profiles" CHROME_PATH="$1" \
+    timeout 180 node --experimental-strip-types src/tools/chrome-check.ts
+}
+
+# Without the error mode, a list that cannot be refreshed is only a warning and
+# Chrome stays where it is for months without a word.
+apt-get -qq -o DPkg::Lock::Timeout=300 -o APT::Update::Error-Mode=any update
+installed=$(dpkg-query -W -f='${Version}' google-chrome-stable)
+candidate=$(apt-cache policy google-chrome-stable | awk '/Candidate:/ { print $2 }')
+if [ "$installed" = "$candidate" ]; then
+  echo "Chrome ${installed} is the current version"
+  exit 0
+fi
+
+step="saving the package of Chrome ${installed}"
+mkdir -p "$kept"
+previous="${kept}/google-chrome-stable_${installed}_amd64.deb"
+[ -f "$previous" ] || cp "/var/cache/apt/archives/${previous##*/}" "$previous"
+
+step="downloading Chrome ${candidate}"
+chmod 755 "$work"
+install -d -o "${WORKER_USER}" "$work/check"
+(cd "$work" && apt-get -qq download "google-chrome-stable=${candidate}")
+dpkg-deb -x "$work"/google-chrome-stable_*.deb "$work/new"
+
+step="testing Chrome ${candidate}, before the install"
+check "$work/new/opt/google/chrome/chrome"
+
+# Never under an open browser, the worker's or another agent's.
+if pgrep -f "^/opt/google/chrome/chrome" >/dev/null; then
+  echo "a browser is open, Chrome ${candidate} waits for the next run"
+  exit 0
+fi
+step="installing Chrome ${candidate}"
+apt-get -qq -y -o DPkg::Lock::Timeout=300 install "$work"/google-chrome-stable_*.deb
+
+step="testing Chrome ${candidate}, after the install"
+if ! check ""; then
+  apt-get -qq -y -o DPkg::Lock::Timeout=300 install --allow-downgrades "$previous"
+  exit 1
+fi
+mv "$work"/google-chrome-stable_*.deb "$kept/"
+rm -f "$previous"
+echo "Chrome ${installed} is now ${candidate}"
+SCRIPT
+chmod 755 /usr/local/sbin/chrome-update
+
+cat >/etc/systemd/system/chrome-update.service <<UNIT
 [Unit]
 Description=Update Google Chrome
-After=network-online.target
+After=network-online.target xvfb.service
 Wants=network-online.target
 
 [Service]
 Type=oneshot
-# Never under an open browser: this run is skipped and the next one tries again.
-ExecCondition=/bin/sh -c '! pgrep -f "^/opt/google/chrome/chrome" >/dev/null'
-Environment=DEBIAN_FRONTEND=noninteractive
-ExecStart=/usr/bin/apt-get -qq -o DPkg::Lock::Timeout=300 update
-ExecStart=/usr/bin/apt-get -qq -y -o DPkg::Lock::Timeout=300 install --only-upgrade google-chrome-stable
+ExecStart=/usr/local/sbin/chrome-update
 UNIT
 
 cat >/etc/systemd/system/chrome-update.timer <<'UNIT'
