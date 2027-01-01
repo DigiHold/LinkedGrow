@@ -258,7 +258,7 @@ check() {
 
 # Without the error mode, a list that cannot be refreshed is only a warning and
 # Chrome stays where it is for months without a word.
-apt-get -qq -o DPkg::Lock::Timeout=300 -o APT::Update::Error-Mode=any update
+apt-get -qq -o APT::Update::Error-Mode=any update
 installed=$(dpkg-query -W -f='${Version}' google-chrome-stable)
 candidate=$(apt-cache policy google-chrome-stable | awk '/Candidate:/ { print $2 }')
 if [ "$installed" = "$candidate" ]; then
@@ -276,6 +276,8 @@ chmod 755 "$work"
 install -d -o "${WORKER_USER}" "$work/check"
 (cd "$work" && apt-get -qq download "google-chrome-stable=${candidate}")
 dpkg-deb -x "$work"/google-chrome-stable_*.deb "$work/new"
+# The package closes its own root folder to everybody but root.
+chmod 755 "$work/new"
 
 step="testing Chrome ${candidate}, before the install"
 check "$work/new/opt/google/chrome/chrome"
