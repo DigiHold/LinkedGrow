@@ -363,10 +363,11 @@ export async function typeHumanHere(page: Page, text: string): Promise<void> {
     if (Math.random() < currentPersona().typoRate) {
       const wrong = neighbourOf(ch);
       if (wrong) {
-        const overrun = randInt(0, 2);
+        // Never past the end of the text: as many backspaces follow as letters typed here.
+        const overrun = Math.min(randInt(0, 2), chars.length - 1 - i);
         await page.keyboard.type(wrong);
         await sleep(gaussAtLeast(currentPersona().keyMean, currentPersona().keySd, 45));
-        for (let k = 1; k <= overrun && i + k < chars.length; k++) {
+        for (let k = 1; k <= overrun; k++) {
           await page.keyboard.type(chars[i + k] as string);
           await sleep(gaussAtLeast(currentPersona().keyMean, currentPersona().keySd, 45));
         }

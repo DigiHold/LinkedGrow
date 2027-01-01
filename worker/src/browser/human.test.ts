@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { pointIsOn } from "./human.ts";
+import type { Page } from "patchright";
+import { pointIsOn, typeHumanHere } from "./human.ts";
 
 /**
  * The check that decides whether a press is still aimed at its element.
@@ -25,4 +26,27 @@ test("a point the element has moved away from is not pressed", () => {
   // the action bar with Repost on it took the old spot.
   const slid = { x: 100, y: 340, width: 200, height: 60 };
   assert.equal(pointIsOn({ x: 150, y: 300 }, slid), false);
+});
+
+/**
+ * Whatever mistakes are typed and taken back, the text that stays is the text that was asked.
+ *
+ * A mistake on one of the last 2 letters typed fewer letters than it deleted, so "hello" could
+ * stay as "helo": in a post, a message or a password, about once in 100 lines.
+ */
+test("a corrected typo never takes a good letter with it", async (t) => {
+  t.mock.method(globalThis, "setTimeout", (done: () => void) => queueMicrotask(done));
+  let typed: string[] = [];
+  const page = {
+    keyboard: {
+      type: async (ch: string) => void typed.push(ch),
+      press: async () => void typed.pop(),
+    },
+  } as unknown as Page;
+
+  for (let i = 0; i < 5000; i++) {
+    typed = [];
+    await typeHumanHere(page, "hello");
+    assert.equal(typed.join(""), "hello");
+  }
 });
