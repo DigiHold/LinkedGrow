@@ -1,9 +1,11 @@
 import { chromium, type BrowserContext, type Page } from "patchright";
+import { execFile } from "node:child_process";
 import { accessSync, constants, mkdirSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
+import { promisify } from "node:util";
 import type { AgentContext } from "../config.ts";
 import { optionalEnv } from "../config.ts";
-import { fingerprintFor, fingerprintInitScript } from "./fingerprint.ts";
+import { fingerprintFor, fingerprintInitScript, userAgentFor } from "./fingerprint.ts";
 import { usePersona } from "./human.ts";
 import { log } from "../logger.ts";
 import { closeOnShutdown } from "../shutdown.ts";
@@ -301,8 +303,38 @@ export function launchSize(
   return { viewport: size, window: size };
 }
 
+const run = promisify(execFile);
+
+/** Where Patchright's "chrome" channel finds Google Chrome: Linux for the worker, macOS for a development machine. */
+const CHANNEL_CHROME =
+  process.platform === "darwin"
+    ? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+    : "/opt/google/chrome/chrome";
+
+/** The major version in the output of `chrome --version`, for Google Chrome and Chromium alike. */
+export function majorVersion(output: string): number | null {
+  const major = output.match(/(\d+)\.\d+\.\d+/)?.[1];
+  return major ? Number(major) : null;
+}
+
+/**
+ * The major version of the Chrome about to be launched.
+ *
+ * Asked at every launch and never kept: the package can be updated while the
+ * worker runs, and the next launch is already the new Chrome. Every install has
+ * its own version too, the one its image was built with. A version that cannot
+ * be read stops the launch, because a guess is the contradiction this prevents.
+ */
+async function installedChromeMajor(chromePath: string | null): Promise<number> {
+  const binary = chromePath ?? CHANNEL_CHROME;
+  const { stdout } = await run(binary, ["--version"], { timeout: 15_000 });
+  const major = majorVersion(stdout);
+  if (!major) throw new Error(`${binary} --version did not give a version: ${stdout.trim().slice(0, 100)}`);
+  return major;
+}
+
 /** One attempt at starting Chrome for this account, exactly as configured. */
-function launchChrome(
+async function launchChrome(
   userDataDir: string,
   fp: ReturnType<typeof fingerprintFor>,
   proxy: ProxyAllocation | null,
@@ -313,6 +345,7 @@ function launchChrome(
   // Chromium binary instead; nothing else about the launch changes, and the
   // fingerprint keeps reporting a Chrome user agent.
   const chromePath = optionalEnv("CHROME_PATH");
+  const userAgent = userAgentFor(fp, await installedChromeMajor(chromePath));
   return chromium.launchPersistentContext(userDataDir, {
     ...(chromePath ? { executablePath: chromePath } : { channel: "chrome" }),
     // Playwright closes the browser itself on a signal, in the middle of
@@ -323,7 +356,7 @@ function launchChrome(
     // Headful under a virtual display. Section 8a layer 2.
     headless: false,
     viewport: size.viewport,
-    userAgent: fp.userAgent,
+    userAgent,
     locale: fp.locale,
     timezoneId: fp.timezone,
     ...(proxy

@@ -16,7 +16,8 @@ import { createHash } from "node:crypto";
  */
 
 export interface Fingerprint {
-  userAgent: string;
+  /** The system part of the user agent. The Chrome version is not the device's: see userAgentFor. */
+  uaSystem: string;
   viewport: { width: number; height: number };
   screen: { width: number; height: number };
   hardwareConcurrency: number;
@@ -43,7 +44,7 @@ function pick<T>(seed: string, label: string, options: readonly T[]): T {
 const MACHINES = [
   {
     platform: "MacIntel",
-    ua: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36",
+    uaSystem: "Macintosh; Intel Mac OS X 10_15_7",
     screen: { width: 1728, height: 1117 },
     cores: 10,
     memory: 16,
@@ -52,7 +53,7 @@ const MACHINES = [
   },
   {
     platform: "MacIntel",
-    ua: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36",
+    uaSystem: "Macintosh; Intel Mac OS X 10_15_7",
     screen: { width: 1512, height: 982 },
     cores: 8,
     memory: 8,
@@ -61,7 +62,7 @@ const MACHINES = [
   },
   {
     platform: "Win32",
-    ua: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36",
+    uaSystem: "Windows NT 10.0; Win64; x64",
     screen: { width: 1920, height: 1080 },
     cores: 12,
     memory: 16,
@@ -71,7 +72,7 @@ const MACHINES = [
   },
   {
     platform: "Win32",
-    ua: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36",
+    uaSystem: "Windows NT 10.0; Win64; x64",
     screen: { width: 2560, height: 1440 },
     cores: 16,
     memory: 32,
@@ -80,7 +81,7 @@ const MACHINES = [
   },
   {
     platform: "Win32",
-    ua: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36",
+    uaSystem: "Windows NT 10.0; Win64; x64",
     screen: { width: 1536, height: 864 },
     cores: 8,
     memory: 8,
@@ -137,7 +138,7 @@ export function fingerprintFor(
   const heightTrim = 90 + (hash(accountId, "h") % 180);
 
   return {
-    userAgent: machine.ua,
+    uaSystem: machine.uaSystem,
     screen: { width: machine.screen.width, height: machine.screen.height },
     viewport: {
       width: machine.screen.width - widthTrim,
@@ -151,6 +152,19 @@ export function fingerprintFor(
     locale: LOCALE_BY_COUNTRY[country] ?? "en-US",
     timezone,
   };
+}
+
+/**
+ * The user agent of this device on the Chrome that is installed.
+ *
+ * Chrome writes its real version in the client hints (Sec-CH-UA) whatever the
+ * user agent says, so a version fixed here contradicts them from the first
+ * Chrome update on. The machine never changes, its browser updates like any
+ * other. The zeros are Chrome's own: it stopped sending the rest of the version
+ * in the user agent.
+ */
+export function userAgentFor(fp: Fingerprint, chromeMajor: number): string {
+  return `Mozilla/5.0 (${fp.uaSystem}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${chromeMajor}.0.0.0 Safari/537.36`;
 }
 
 /**
