@@ -6,12 +6,12 @@
 
 **Autonomous agents that find your clients on LinkedIn, on a server you own.**
 
-**An MCP server with 26 tools, so Claude, Cursor or ChatGPT can run the whole thing.**
+**An MCP server with 27 tools, so Claude, Cursor or ChatGPT can run the whole thing.**
 
 [![License AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-1d4ed8.svg)](LICENSE)
 [![Self hosted, one command](https://img.shields.io/badge/self%20hosted-one%20command-00b8db)](#install)
 [![Docker Compose](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)](docker-compose.yml)
-[![MCP server, 26 tools](https://img.shields.io/badge/MCP-26%20tools-7c3aed)](src/content/docs/integrations/mcp-server.md)
+[![MCP server, 27 tools](https://img.shields.io/badge/MCP-27%20tools-7c3aed)](src/content/docs/integrations/mcp-server.md)
 
 [Install](#install) · [Docs](src/content/docs/self-hosting) · [Hosted version](https://linkedgrow.ai) · [Issues](https://github.com/DigiHold/LinkedGrow/issues) · [Contributing](CONTRIBUTING.md)
 
@@ -25,7 +25,7 @@ You describe who you sell to, and an agent goes looking for those people where t
 
 The posting side is the same product. A generator writes a first draft in your voice, an editor scores the hook and the length before anything goes out, a calendar hands each post to LinkedIn's own scheduler, and the numbers on the analytics page are the ones LinkedIn showed on your posts. All of it, the agents and the publishing, happens in a real Chrome signed in to your account, on one dedicated address reserved for that account, moving at a human pace. There is no LinkedIn API in this product, because LinkedIn revokes the apps that do what this one does.
 
-Everything above is also a tool your own assistant can call. LinkedGrow is an MCP server: 26 tools
+Everything above is also a tool your own assistant can call. LinkedGrow is an MCP server: 27 tools
 covering the agents, the leads and the posting, behind one URL and one key. Point Claude, Cursor or
 ChatGPT at `/api/mcp` and ask for your warmest leads, or for next week's posts to be written and
 spaced out, and it calls LinkedGrow to do it. The [MCP page](src/content/docs/integrations/mcp-server.md)

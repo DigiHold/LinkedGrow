@@ -22,6 +22,8 @@ const AMERICAS = [...(COUNTRY_GROUPS.find((g) => g.id === "americas")?.codes ?? 
 
 async function sql(statement: string, args: unknown[] = []): Promise<Record<string, unknown>[]> {
   const client = createClient({ url: DB_FILE });
+  // The server writes to the same file, and SQLite refuses a locked one at once unless told to wait.
+  await client.execute("PRAGMA busy_timeout = 5000");
   const { rows } = await client.execute({ sql: statement, args: args as never });
   client.close();
   return rows as unknown as Record<string, unknown>[];
