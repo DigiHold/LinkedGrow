@@ -204,6 +204,37 @@ ENVFILE
   chmod 600 "${WORKER_HOME}/worker.env"
 fi
 
+say "Chrome updates, twice a week"
+# Nothing on a bare Debian refreshes the package lists, so Chrome stayed at the
+# version of the install: 151 from July to January, while the current one was
+# 159. An old browser is a security hole and a rare visitor at the same time.
+cat >/etc/systemd/system/chrome-update.service <<'UNIT'
+[Unit]
+Description=Update Google Chrome
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# Never under an open browser: this run is skipped and the next one tries again.
+ExecCondition=/bin/sh -c '! pgrep -f "^/opt/google/chrome/chrome" >/dev/null'
+Environment=DEBIAN_FRONTEND=noninteractive
+ExecStart=/usr/bin/apt-get -qq -o DPkg::Lock::Timeout=300 update
+ExecStart=/usr/bin/apt-get -qq -y -o DPkg::Lock::Timeout=300 install --only-upgrade google-chrome-stable
+UNIT
+
+cat >/etc/systemd/system/chrome-update.timer <<'UNIT'
+[Unit]
+Description=Google Chrome update, twice a week
+
+[Timer]
+OnCalendar=Mon,Thu *-*-* 04:30:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+UNIT
+
 say "Nightly backup of the session profiles"
 cat >/etc/systemd/system/linkedgrow-backup.service <<UNIT
 [Unit]
@@ -237,6 +268,7 @@ UNIT
 
 systemctl daemon-reload
 systemctl enable --now xvfb.service
+systemctl enable --now chrome-update.timer
 
 say "Done"
 cat <<EOF
